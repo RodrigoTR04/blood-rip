@@ -21,18 +21,17 @@ fn n(s: str) -> Option<u64> { let v: Option<u64> = try std.num.parse_u64(s.trim(
 
 /// A path inside an ffmpeg filter: escaped once for the option and once for the graph.
 fn graph_path(f: str) -> str {
-    let o = f.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    let o = f.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
     "'${o.replace("'", "'\\''")}'"
 }
 
 /// The filter that draws `file` into the picture.
 pub fn hard_subtitle(engine: rip.Engine, file: str) -> Result<str, str> {
     let e = rip.files.ext(file)
-    let safe = file.replace("\"", "")
     match engine {
         .FFmpeg => if e == "srt" || e == "ass" || e == "ssa" || e == "vtt" { .Ok("subtitles=filename=${graph_path(file)}") } else { .Err("ffmpeg draws only SRT, ASS, SSA and VTT files.") }
-        .AviSynth => match e { "idx" => .Ok("VobSub(\"$safe\")"), "srt" | "ass" | "ssa" => .Ok("TextSub(\"$safe\")"), _ => .Err("Only IDX, SRT and ASS files are supported.") }
-        .VapourSynth => match e { "srt" | "ass" | "ssa" => .Ok("clip = core.sub.TextFile(clip, file=r\"$safe\")"), "sup" | "idx" => .Ok("clip = core.sub.ImageFile(clip, file=r\"$safe\")"), _ => .Err("Only IDX, SRT, ASS and SUP files are supported.") }
+        .AviSynth => match e { "idx" => .Ok("VobSub(${rip.script.avs_text(file)})"), "srt" | "ass" | "ssa" => .Ok("TextSub(${rip.script.avs_text(file)})"), _ => .Err("Only IDX, SRT and ASS files are supported.") }
+        .VapourSynth => match e { "srt" | "ass" | "ssa" => .Ok("clip = core.sub.TextFile(clip, file=${rip.script.py_text(file)})"), "sup" | "idx" => .Ok("clip = core.sub.ImageFile(clip, file=${rip.script.py_text(file)})"), _ => .Err("Only IDX, SRT, ASS and SUP files are supported.") }
     }
 }
 
@@ -98,7 +97,7 @@ pub fn run(mut p: rip.Project, mut s: rip.store.Settings, name: str, a: Vec<str>
         "enable-filters" => enable(mut p, a, true)
         "disable-filters" => enable(mut p, a, false)
         "hard-subtitle" => match hard_subtitle(p.engine, a[0]) { .Ok(c) => p.filters.push(rip.Filter { category: "Subtitle", name: rip.files.name(a[0]), script: c.clone() }), .Err(e) => return .Some(e.clone()) }
-        "set-muxer" => { if !rip.files.is_one(rip.mux.NAMES, a[0]) { return .Some("There is no container ${a[0]}.") }; p.muxer.name = a[0].clone() }
+        "set-muxer" => { if !rip.files.is_one(rip.mux.NAMES, a[0]) { return .Some("There is no container ${a[0]}.") }; p.muxer.name = a[0].clone(); let x = rip.source.target_ext(p, rip.source.params(p)); if !x.is_empty() && !p.target.is_empty() && rip.files.ext(p.target) != x { p.target = "${rip.files.stem(p.target)}.$x" } }
         "set-title" => p.muxer.title = std.text.join(a, " ")
         "set-video-name" => p.muxer.video_title = std.text.join(a, " ")
         "set-video-language" => p.muxer.video_lang = rip.source.three_letters(a[0])

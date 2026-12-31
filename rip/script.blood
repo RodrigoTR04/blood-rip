@@ -133,18 +133,28 @@ pub fn cut_code(engine: rip.Engine, ranges: Vec<rip.Range>) -> str {
     }
 }
 
+/// A path as AviSynth text, which has no escapes. `%` is spelled out so that it can't look like a macro.
+pub fn avs_text(path: str) -> str {
+    let s = "\"${path.replace("\"", "\" + Chr(34) + \"").replace("%", "\" + Chr(37) + \"")}\""
+    s
+}
+/// A path as Python text.
+pub fn py_text(path: str) -> str {
+    if !path.contains("\"") && !path.contains("\\") && !path.contains("%") { return "r\"$path\"" }
+    "\"${path.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "\\x25")}\""
+}
+
 /// How the engine opens `path`.
 fn source_code(engine: rip.Engine, path: str) -> str {
     match engine {
-        .AviSynth => "FFVideoSource(\"${path.replace("\"", "")}\")"
-        .VapourSynth => "clip = core.ffms2.Source(r\"${path.replace("\"", "")}\")"
+        .AviSynth => "FFVideoSource(${avs_text(path)})"
+        .VapourSynth => "clip = core.ffms2.Source(${py_text(path)})"
         .FFmpeg => ""
     }
 }
 
 fn index_code(engine: rip.Engine, path: str) -> str {
-    let f = path.replace("\"", "")
-    match engine { .AviSynth => "MPEG2Source(\"$f\")", .VapourSynth => "clip = core.d2v.Source(r\"$f\")", .FFmpeg => "" }
+    match engine { .AviSynth => "MPEG2Source(${avs_text(path)})", .VapourSynth => "clip = core.d2v.Source(${py_text(path)})", .FFmpeg => "" }
 }
 
 fn is_code(engine: rip.Engine, s: str) -> bool {

@@ -89,7 +89,17 @@ fn q(s: str) -> str { rip.enc.esc(s) }
 fn dar_text(p: rip.Project) -> str {
     let d = p.muxer.dar.trim()
     if d == "auto" || d == "0" { return rip.enc.fixed(rip.calc.target_dar(p), 6) }
-    d.replace(":", "/")
+    if is_ratio(d) { d.replace(":", "/") } else { "" }
+}
+/// `16:9`, `16/9` or `1.85`; nothing else may reach a command line.
+pub fn is_ratio(d: str) -> bool {
+    let parts = d.replace(":", "/").split("/")
+    if parts.len() > 2 { return false }
+    for x in parts {
+        for i in 0..x.len() { let c = x.byte(i); if !((c >= '0' && c <= '9') || c == '.') { return false } }
+        if (std.num.parse_f64(x) ?? 0.0) <= 0.0 { return false }
+    }
+    true
 }
 
 /// The file a track is muxed from: what this job encoded, or the track itself.

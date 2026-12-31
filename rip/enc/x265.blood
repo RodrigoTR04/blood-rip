@@ -275,10 +275,10 @@ fn changed_a_qmode_normal(mut p: rip.enc.Params) {
 fn changed_dolby_vision_profile(mut p: rip.enc.Params) {
     let index: i64 = p.sel("DolbyVisionProfile")
     if (index == 1) {
-        p.choose_sel("ColorMatrix", 2)
-        p.choose_sel("ColorPrim", 1)
+        p.choose_sel("ColorMatrix", 0)
+        p.choose_sel("ColorPrim", 0)
         p.choose_sel("Transfer", 0)
-        p.choose_sel("Range", 1)
+        p.choose_sel("Range", 2)
         p.set_num("AtcSei", p.i_num("AtcSei"))
     } else if (index == 2) {
         p.choose_sel("ColorMatrix", 2)
@@ -297,7 +297,7 @@ fn changed_dolby_vision_profile(mut p: rip.enc.Params) {
         p.choose_sel("ColorPrim", 1)
         p.choose_sel("Transfer", 1)
         p.choose_sel("Range", 1)
-        p.set_num("AtcSei", 1.0)
+        p.set_num("AtcSei", 18.0)
     } else {
     }
 }

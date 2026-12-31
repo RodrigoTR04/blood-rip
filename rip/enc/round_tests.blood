@@ -42,3 +42,35 @@ test "a pasted command line gives the same command line" {
     }
     std.test.assert_eq(std.text.join(bad, "\n"), "${bad.len()}", "0")
 }
+test "combined values survive being pasted" {
+    let cases: Vec<(str, str)> = [
+        ("nvenc", "--cqp 20:22:24 --codec h265"), ("nvenc", "--cqp 90:100:110 --codec av1"), ("nvenc", "--cqp 21"), ("nvenc", "--qvbr 30.5 --codec av1")
+        ("qsvenc", "--cqp 20:22:24"), ("vceenc", "--cqp 20:22:24"), ("vceenc", "--vpp-resize algo=lanczos4")
+        ("nvenc", "--qvbr 28.5 --vpp-colorspace matrix=bt2020nc:bt709,colorprim=bt2020:bt709,transfer=smpte2084:bt709,hdr2sdr=bt2390")
+        ("x265", "--preset slow --crf 18.5 --aq-mode 3")
+    ]
+    for (id, line) in cases {
+        let e = open(id)
+        assert import_line(mut e, id, line).is_empty()
+        let s = cmd(project(.FFmpeg), e, id, 1, .None)
+        for w in words(line) { std.test.assert_eq("$id: $w of $line in $s", "${words(s).contains(w)}", "true") }
+    }
+    for id in ["nvenc", "qsvenc"] {
+        for name in ["lanczos", "ewa-lanczossharp", "bilinear", "spline64"] {
+            let e = open(id)
+            let _ = import_line(mut e, id, "--vpp-resize algo=libplacebo-$name")
+            std.test.assert_eq("$id $name in ${e.item_args([])}", "${words(e.item_args([])).contains("algo=libplacebo-$name")}", "true")
+        }
+    }
+}
+test "Dolby Vision profiles 5 and 8.4" {
+    let e = open("x265")
+    let _ = import_line(mut e, "x265", "--dolby-vision-profile 8.4")
+    assert e.item_args([]).contains("--atc-sei 18")
+    for id in ["x265", "nvenc", "qsvenc", "vceenc"] {
+        let f = open(id)
+        let _ = import_line(mut f, id, "--codec hevc --dolby-vision-profile 5")
+        let s = f.item_args([])
+        std.test.assert_eq("$id: $s", "${s.contains("full") && !s.contains("--colorprim") && !s.contains("--transfer")}", "true")
+    }
+}

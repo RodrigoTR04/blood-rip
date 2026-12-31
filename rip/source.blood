@@ -82,6 +82,16 @@ pub fn import(mut p: rip.Project, line: str) -> Vec<str> {
     bad
 }
 
+/// The file the project reads and its target would overwrite, also through a link; empty when there is none.
+pub fn overwrites(p: rip.Project) -> str needs { std.sys.Fs } {
+    let l: Vec<str> = [p.source.clone(), p.source_index.clone(), p.dv_file.clone(), p.hdr10plus_file.clone(), p.muxer.cover.clone(), p.muxer.chapters.clone()]
+    for s in p.sources { l.push(s.clone()) }
+    for t in p.tracks { l.push(t.file.clone()) }
+    for x in p.subtitles { l.push(x.file.clone()) }
+    for f in l { if rip.files.same(f, p.target) { return f.clone() } }
+    ""
+}
+
 /// Changes the encoder. The colours and HDR metadata of the source go along, and the container
 /// changes when it can't hold what the new encoder writes.
 pub fn use_encoder(mut p: rip.Project, id: str) {

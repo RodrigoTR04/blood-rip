@@ -226,7 +226,8 @@ pub fn Project.out_fps(p: Project) -> f64 { if p.out_fps_den == 0 { 0.0 } else {
 pub fn Project.out_seconds(p: Project) -> f64 { let f = p.out_fps(); if f == 0.0 { 0.0 } else { p.out_frames.to_f64() / f } }
 
 /// `name` in the temp folder, starting with the target's name.
-pub fn Project.temp(p: Project, suffix: str) -> str { rip.files.join(p.temp_dir, "${rip.files.base(p.target)}$suffix") }
+/// The number keeps targets apart that differ only in their folder or file type.
+pub fn Project.temp(p: Project, suffix: str) -> str { rip.files.join(p.temp_dir, "${rip.files.base(p.target)}_${rip.files.mark(p.target)}$suffix") }
 
 pub fn Project.tool_pairs(p: Project) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []

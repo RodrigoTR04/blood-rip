@@ -356,7 +356,7 @@ fn defs_7(mut d: Vec<rip.enc.Param>) {
     d.push(rip.enc.Param { id: "ResizeSuperresMode", kind: .Opt, key: "      Superres-Mode--vpp-resize", path: "VPP | Resize", text: "Superres-Mode", help_switch: "--vpp-resize", options: ["0 - Upscaling only", "1 - Upscaling with enhancements (default)"], init: 1.0, def: 1.0, int_value: true, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 14) }) })
     d.push(rip.enc.Param { id: "ResizeSuperresStrength", kind: .Num, key: "      Superres-Strength--vpp-resize", path: "VPP | Resize", text: "Superres-Strength", help_switch: "--vpp-resize", init: 0.4, def: 0.4, min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 14) }) })
     d.push(rip.enc.Param { id: "ResizeVsrQuality", kind: .Num, key: "      VSR-Quality--vpp-resize", path: "VPP | Resize", text: "VSR-Quality", help_switch: "--vpp-resize", init: 1.0, def: 1.0, min: 1.0, max: 4.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 15) }) })
-    d.push(rip.enc.Param { id: "ResizeLibplaceboFilter", kind: .Opt, key: "      Libplacebo-Filter--vpp-resize", path: "VPP | Resize", text: "Libplacebo-Filter", help_switch: "--vpp-resize", options: ["spline16 - 4x4 spline curve interpolation", "spline36 - 6x6 spline curve interpolation", "spline64 - 8x8 spline curve interpolation", "nearest - nearest neighbor", "bilinear - linear interpolation", "gaussian - Gaussian filter", "sinc - Sinc filter", "lanczos - Lanczos resampling", "ginseng - Ginseng filter", "ewa-jinc - EWA Jinc resampling", "ewa-lanczos - EWA Lanczos resampling", "ewa-lanczossharp - EWA Lanczos sharp resampling", "ewa-lanczos4sharpest - EWA Lanczos 4 sharpest resampling", "ewa-ginseng - EWA Ginseng resampling", "ewa-hann - EWA Hann filter", "ewa-hanning - EWA Hanning filter", "bicubic - Bicubic interpolation", "triangle - Triangle filter", "hermite - Hermite filter", "catmull-rom - Catmull-Rom spline interpolation", "mitchell - Mitchell-Netravali filter", "mitchell-clamp - Mitchell-Netravali filter with clamping", "robidoux - Robidoux filter", "robidouxsharp - Robidoux sharp filter", "ewa-robidoux - EWA Robidoux filter", "ewa-robidouxsharp - EWA Robidoux sharp filter"], values: ["spline16", "spline36", "spline64", "nearest", "bilinear", "gaussian", "sinc", "lanczos", "ginseng", "ewa-jinc", "ewa-lanczos", "ewa-lanczossharp", "ewa-lanczos4sharpest", "ewa-ginseng", "ewa-hann", "ewa-hanning", "bicubic", "triangle", "hermite", "catmull-rom", "mitchell", "mitchell-clamp", "robidoux", "robidouxsharp", "ewa-robidoux", "ewa-robidouxsharp"], int_value: true, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 16) }) })
+    d.push(rip.enc.Param { id: "ResizeLibplaceboFilter", kind: .Opt, key: "      Libplacebo-Filter--vpp-resize", path: "VPP | Resize", text: "Libplacebo-Filter", help_switch: "--vpp-resize", options: ["spline16 - 4x4 spline curve interpolation", "spline36 - 6x6 spline curve interpolation", "spline64 - 8x8 spline curve interpolation", "nearest - nearest neighbor", "bilinear - linear interpolation", "gaussian - Gaussian filter", "sinc - Sinc filter", "lanczos - Lanczos resampling", "ginseng - Ginseng filter", "ewa-jinc - EWA Jinc resampling", "ewa-lanczos - EWA Lanczos resampling", "ewa-lanczossharp - EWA Lanczos sharp resampling", "ewa-lanczos4sharpest - EWA Lanczos 4 sharpest resampling", "ewa-ginseng - EWA Ginseng resampling", "ewa-hann - EWA Hann filter", "ewa-hanning - EWA Hanning filter", "bicubic - Bicubic interpolation", "triangle - Triangle filter", "hermite - Hermite filter", "catmull-rom - Catmull-Rom spline interpolation", "mitchell - Mitchell-Netravali filter", "mitchell-clamp - Mitchell-Netravali filter with clamping", "robidoux - Robidoux filter", "robidouxsharp - Robidoux sharp filter", "ewa-robidoux - EWA Robidoux filter", "ewa-robidouxsharp - EWA Robidoux sharp filter"], values: ["spline16", "spline36", "spline64", "nearest", "bilinear", "gaussian", "sinc", "lanczos", "ginseng", "ewa-jinc", "ewa-lanczos", "ewa-lanczossharp", "ewa-lanczos4sharpest", "ewa-ginseng", "ewa-hann", "ewa-hanning", "bicubic", "triangle", "hermite", "catmull-rom", "mitchell", "mitchell-clamp", "robidoux", "robidouxsharp", "ewa-robidoux", "ewa-robidouxsharp"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 16) }) })
     d.push(rip.enc.Param { id: "ResizeLibplaceboPlRadius", kind: .Num, key: "      Libplacebo Pl-Radius--vpp-resize", path: "VPP | Resize", text: "Libplacebo Pl-Radius", help_switch: "--vpp-resize", init: -0.1, def: -0.1, min: -0.1, max: 16.0, step: 0.1, decimals: 1, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 16) }) })
 }
 
@@ -436,10 +436,10 @@ fn defs_9(mut d: Vec<rip.enc.Param>) {
 fn changed_dolby_vision_profile_av1(mut p: rip.enc.Params) {
     let index: i64 = p.sel("DolbyVisionProfileAV1")
     if (index == 1) {
-        p.choose_sel("ColorMatrix", 2)
-        p.choose_sel("ColorPrim", 1)
+        p.choose_sel("ColorMatrix", 0)
+        p.choose_sel("ColorPrim", 0)
         p.choose_sel("Transfer", 0)
-        p.choose_sel("ColorRange", 2)
+        p.choose_sel("ColorRange", 4)
         p.choose_sel("AtcSei", p.i_sel("AtcSei"))
     } else if (index == 2) {
         p.choose_sel("ColorMatrix", 2)
@@ -466,10 +466,10 @@ fn changed_dolby_vision_profile_av1(mut p: rip.enc.Params) {
 fn changed_dolby_vision_profile_h265(mut p: rip.enc.Params) {
     let index: i64 = p.sel("DolbyVisionProfileH265")
     if (index == 1) {
-        p.choose_sel("ColorMatrix", 2)
-        p.choose_sel("ColorPrim", 1)
+        p.choose_sel("ColorMatrix", 0)
+        p.choose_sel("ColorPrim", 0)
         p.choose_sel("Transfer", 0)
-        p.choose_sel("ColorRange", 2)
+        p.choose_sel("ColorRange", 4)
         p.choose_sel("AtcSei", p.i_sel("AtcSei"))
     } else if (index == 2) {
         p.choose_sel("ColorMatrix", 2)

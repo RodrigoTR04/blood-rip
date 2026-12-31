@@ -1,0 +1,75 @@
+/// File names and project values must never act as commands, and a job must never write over what it reads.
+namespace rip
+
+fn small() -> Project {
+    let p = Project { source: "/v/a.mkv", target: "/v/b.mkv", temp_dir: "/v/t", width: 640, height: 360, out_frames: 200, out_fps_num: 25, encoder: "x264", filters: rip.script.defaults(.FFmpeg) }
+    p.media.streams = [rip.media.Stream { kind: .Video, width: 640, height: 360, fps_num: 25, frames: 200 }]
+    p
+}
+
+test "file names can't act as shell syntax in any quotes" {
+    let p = small()
+    let names: Vec<str> = ["/v/it's;echo X;#.mkv", "/v/$$(echo X).mkv", "/v/`echo X`.mkv", "/v/a\"b\\c$$d.mkv", "/v/%source_name%.mkv", "/v/a b\\"]
+    let forms: Vec<str> = [
+        "printf %s %source_file%", "printf %s \"%source_file%\"", "printf %s '%source_file%'"
+        "printf %s \"$$(printf %s %source_file%)\"", "printf %s \"$$(printf %s \"%source_file%\")\"", "printf %s \"$$(printf %s '%source_file%')\""
+        "x=`printf %s %source_file%`; printf %s \"$$x\"", "# it's\nprintf %s %source_file%", "(printf %s '%source_file%')"
+    ]
+    provide { std.sys.Host } {
+        for n in names {
+            p.source = n.clone()
+            for f in forms {
+                let c = std.sys.command("bash")
+                c.args = ["-c", rip.macros.expand(rip.macros.Env { project: p.clone(), tools: rip.tools.Tools {} }, f, .Shell)]
+                let r: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+                std.test.assert_eq("$n in $f", match r { .Some(o) => o.stdout.clone(), .None => "" }, n)
+            }
+        }
+    }
+}
+
+test "a percent sign in a path is not a macro" {
+    let p = small()
+    p.source = "/v/in%source_name%.mkv"
+    p.target = "/v/o%source_files%.mkv"
+    p.sources = [p.source.clone()]
+    let env = rip.macros.Env { project: p.clone(), tools: rip.tools.Tools {} }
+    let line = "x -i ${rip.enc.esc(p.source)} ${rip.enc.esc(p.temp("_out.h264"))} -o ${rip.enc.esc(p.target)}"
+    std.test.assert_eq("line", rip.macros.expand(env, "$line %source_ext%", .Shell), "$line mkv")
+}
+
+test "only ratios reach the command line" {
+    for r in ["16:9", "16/9", "1.85", "2.35:1"] { assert rip.mux.is_ratio(r) }
+    for r in ["", "16/9; echo X #", "a", "1/2/3", "0", "16/", "-1"] { assert !rip.mux.is_ratio(r) }
+    let p = small()
+    p.muxer.name = "ffmpeg | MKV"
+    p.muxer.dar = "16/9; echo X #"
+    assert !rip.mux.command(p, rip.tools.Tools {}, ["/v/t/a.mkv"], [], "").contains("echo")
+}
+
+test "temp files of different targets differ" {
+    let p = small()
+    let q = p.clone()
+    q.target = "/v/b.mp4"
+    let r = p.clone()
+    r.target = "/w/b.mkv"
+    assert p.temp("_out") != q.temp("_out") && p.temp("_out") != r.temp("_out")
+}
+
+test "links to a source are found" {
+    provide { std.sys.Host } {
+        let p = small()
+        p.source = "/usr/bin/env"
+        for (t, hit) in [("/usr/bin/env", true), ("/usr/bin/../bin/env", true), ("/bin/env", true), ("/usr/bin/bash", false), ("/usr/bin/no-such-file", false)] {
+            p.target = t.clone()
+            std.test.assert_eq(t, "${!rip.source.overwrites(p).is_empty()}", "$hit")
+        }
+        assert rip.files.runnable("/bin/sh") && !rip.files.runnable("/usr/bin") && !rip.files.runnable("/etc/passwd")
+    }
+}
+
+test "scripts name odd files correctly" {
+    std.test.assert_eq("python", rip.script.py_text("/a\"b\\%x%.mkv"), "\"/a\\\"b\\\\\\x25x\\x25.mkv\"")
+    std.test.assert_eq("plain", rip.script.py_text("/a b.mkv"), "r\"/a b.mkv\"")
+    std.test.assert_eq("avisynth", rip.script.avs_text("/a%b"), "\"/a\" + Chr(37) + \"b\"")
+}

@@ -411,7 +411,7 @@ fn rigaya(p: Params, id: str, r: Request, decoder: str, hw: bool, head: str, exe
     }
     if piped { s = known_colours(s, pr.video()) }
     // NVEncC 9.46 writes wrong timestamps into MKV when it uses a single B-frame, as these presets do.
-    if id == "nvenc" && to.contains(".mkv") && p.value_text("Codec") != "av1" {
+    if id == "nvenc" && rip.files.ext(r.out) == "mkv" && p.value_text("Codec") != "av1" {
         if s.contains(" --bframes 1 ") { s = s.replace(" --bframes 1 ", " --bframes 2 ") }
         else if !s.contains(" --bframes ") { match p.value_text("Preset") { "performance" | "p2" | "p3" => s.push(" --bframes 2"), _ => {} } }
     }

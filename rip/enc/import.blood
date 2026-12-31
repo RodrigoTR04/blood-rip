@@ -12,7 +12,7 @@ pub fn words(line: str) -> Vec<str> {
         let c = line.byte(i)
         if q != 0 {
             if c == q { q = 0 }
-            else if c == '\\' && q == '"' && i + 1 < line.len() && (line.byte(i + 1) == '"' || line.byte(i + 1) == '\\') { i += 1; cur.push_byte(line.byte(i)) }
+            else if c == '\\' && q == '"' && i + 1 < line.len() && (line.byte(i + 1) == '"' || line.byte(i + 1) == '\\' || line.byte(i + 1) == '$' || line.byte(i + 1) == '`') { i += 1; cur.push_byte(line.byte(i)) }
             else { cur.push_byte(c) }
         } else if c == '"' || c == '\'' { q = c; open = true }
         else if c == ' ' || c == '\t' || c == '\n' {
@@ -42,7 +42,7 @@ pub fn import_line(mut p: Params, id: str, line: str) -> Vec<str> {
     for first in [true, false] {
         for i in 0..w.len() {
             if !is_switch(w[i]) { continue }
-            let base = w[i] == "--preset" || w[i] == "--tune" || w[i] == "--profile"
+            let base = w[i] == "--preset" || w[i] == "--tune" || w[i] == "--profile" || w[i] == "--codec" || w[i] == "-c"
             if base != first { continue }
             let arg = if i + 1 < w.len() && !is_switch(w[i + 1]) { w[i + 1].clone() } else { "" }
             if !apply(mut p, id, w[i], arg) { unknown.push(w[i].clone()) }
@@ -63,7 +63,8 @@ fn choose_mode(mut p: Params, id: str, sw: str) {
 /// The Intel and AMD encoders name the rate mode in the switch itself: `--cqp 20:22:24`, `--vbr 5000`.
 fn rate_switch(mut p: Params, id: str, sw: str, arg: str) -> bool {
     let mode: Option<i64> = .None
-    if id == "vceenc" { mode = match sw { "--cqp" => .Some(0), "--cbr" => .Some(1), "--cbrhq" => .Some(2), "--vbr" => .Some(3), "--vbrhq" => .Some(4), "--qvbr" => .Some(5), _ => .None } }
+    if id == "nvenc" { mode = .Some(1) }
+    else if id == "vceenc" { mode = match sw { "--cqp" => .Some(0), "--cbr" => .Some(1), "--cbrhq" => .Some(2), "--vbr" => .Some(3), "--vbrhq" => .Some(4), "--qvbr" => .Some(5), _ => .None } }
     else {
         let i = p.at("Mode")
         for k in 0..p.defs[i].options.len() { let v = if p.defs[i].values.is_empty() { squash(p.defs[i].options[k]) } else { p.defs[i].values[k].clone() }; if sw == "--$v" { mode = .Some(k.to_i64()) } }
@@ -73,7 +74,7 @@ fn rate_switch(mut p: Params, id: str, sw: str, arg: str) -> bool {
     if !is_int(q[0]) { return false }
     p.set_sel("Mode", m)
     if sw == "--cqp" {
-        let one = if id == "vceenc" && p.sel("Codec") == 2 { "AV1" } else { "" }
+        let one = if (id == "vceenc" || id == "nvenc") && p.sel("Codec") == 2 { "AV1" } else { "" }
         p.set_on("QPAdvanced", q.len() == 3)
         if q.len() == 3 { for (n, k) in [("QPI", 0u64), ("QPP", 1u64), ("QPB", 2u64)] { p.set_num("$n$one", to_int(q[k]).to_f64()) } } else { p.set_num("QP$one", to_int(q[0]).to_f64()) }
     } else if sw == "--icq" || sw == "--la-icq" { p.set_num("Quality", to_int(q[0]).to_f64()) }
@@ -86,7 +87,7 @@ fn answers(d: Param, sw: str) -> bool { d.all_switches().contains(sw) || (d.kind
 
 fn apply(mut p: Params, id: str, sw: str, arg: str) -> bool {
     choose_mode(mut p, id, sw)
-    if (id == "qsvenc" || id == "vceenc") && rate_switch(mut p, id, sw, arg) { return true }
+    if (id == "qsvenc" || id == "vceenc" || (id == "nvenc" && sw == "--cqp")) && rate_switch(mut p, id, sw, arg) { return true }
     // Several parameters can share a switch; the ones that apply to the current settings are meant.
     let only_visible = false
     // A filter with a reader of its own reads the whole list, also for the parameters it is made of.

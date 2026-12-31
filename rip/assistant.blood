@@ -15,6 +15,15 @@ pub struct Tip {
 
 fn tip(mut l: Vec<Tip>, block: bool, title: str, text: str, go: Go) { l.push(Tip { title: title.clone(), text: text.clone(), block, go }) }
 
+/// The remarks that need the disk, followed by all others.
+pub fn check_all(p: rip.Project, e: rip.enc.Params, tools: rip.tools.Tools) -> Vec<Tip> needs { std.sys.Fs } {
+    let l: Vec<Tip> = []
+    let hit = rip.source.overwrites(p)
+    if !hit.is_empty() && p.source != p.target { tip(mut l, true, "Invalid target", "The target leads to $hit, which this project reads.", .Target) }
+    for t in check(p, e, tools, rip.files.exists(p.target)) { l.push(t.clone()) }
+    l
+}
+
 /// Every remark about the project, most important first. Dismissed tips are left out.
 pub fn check(p: rip.Project, e: rip.enc.Params, tools: rip.tools.Tools, target_exists: bool) -> Vec<Tip> {
     let l: Vec<Tip> = []
@@ -36,6 +45,9 @@ pub fn check(p: rip.Project, e: rip.enc.Params, tools: rip.tools.Tools, target_e
     if !rip.mux.takes(p.muxer.name, out) { tip(mut l, true, "Encoder and container don't fit", "The encoder writes $out, but ${p.muxer.name} takes only: ${rip.mux.inputs(p.muxer.name)}.", .Container) }
 
     if rip.mux.needs_times(p.muxer.name, out) && rip.mux.timer(out, tools).is_empty() && !rip.job.writes_mkv(p.encoder) { tip(mut l, true, "Container tool missing", "${p.muxer.name} can't store raw $out by itself. Install ${if out == "vvc" { "MP4Box" } else { "mkvmerge or MP4Box" }}.", .Tools) }
+
+    let d = p.muxer.dar.trim()
+    if !d.is_empty() && d != "auto" && d != "0" && !rip.mux.is_ratio(d) { tip(mut l, true, "Invalid aspect ratio", "$d is not a ratio such as 16:9 or 1.85.", .Container) }
 
     let relevant: u64 = 0
     for i in 0..p.tracks.len() {

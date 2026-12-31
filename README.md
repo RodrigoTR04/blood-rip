@@ -46,7 +46,9 @@ looked for beside the project.
 
 Events run a command when something happens; scripts are files in `~/.config/blood-rip/scripts` and appear in
 the Scripts menu. Both can use any language. They get the project in `$BLOOD_RIP_PROJECT` and the program in
-`$BLOOD_RIP`, and change the project with its commands:
+`$BLOOD_RIP`. Scripts, and the events *After Source Opened*, *Before Job Adding*, *Before Job Processed* and
+*Before Processing*, can change the project with its commands. Later events can only read it, and
+*After Jobs Processed* has no project:
 
 ```sh
 "$BLOOD_RIP" do "$BLOOD_RIP_PROJECT" get source_height
@@ -55,6 +57,16 @@ the Scripts menu. Both can use any language. They get the project in `$BLOOD_RIP
 
 `blood-rip commands` lists them all. Menu entries use the same commands; Tools, Edit Menu changes the menu.
 StaxRip's PowerShell scripts use its .NET objects and have to be rewritten this way.
+
+Macros such as `%source_file%` are quoted for the shell wherever they stand, except inside here-documents.
+Projects can hold commands of their own (events don't come from projects, but the encoder, container and audio
+type "Command Line" and custom switches do), so run projects from others only when you trust them.
+
+## Not included
+
+StaxRip's tool downloader and updater, its PowerShell host, its AviSynth+ and VapourSynth plugin packages, the
+eac3to window, the script editor's syntax colours and a video player are not part of this program. Tools and
+plugins come from your distribution.
 
 ## Layout
 

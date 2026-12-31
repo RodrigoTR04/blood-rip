@@ -119,7 +119,7 @@ pub fn State.scan_disc(mut s: State, path: str) needs { std.sys.Fs, std.sys.Proc
 pub fn State.look(mut s: State) needs { std.sys.Fs } {
     let e = rip.source.params(s.p)
     rip.source.retarget(mut s.p, e)
-    s.tips = rip.assistant.check(s.p, e, s.set.tools, rip.files.exists(s.p.target))
+    s.tips = rip.assistant.check_all(s.p, e, s.set.tools)
 }
 
 pub fn State.running(s: State, kind: str) -> bool { for b in s.busy { if b.kind == kind { return true } }; false }

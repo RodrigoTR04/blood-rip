@@ -122,8 +122,9 @@ fn audio_step(c: rip.runner.Ctx, p: rip.Project, s: rip.store.Settings, env: rip
     out
 }
 
-fn video_step(c: rip.runner.Ctx, p: rip.Project, e: rip.enc.Params, s: rip.store.Settings, env: rip.macros.Env, chunk: Option<rip.enc.Chunk>, slot: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+fn video_step(c: rip.runner.Ctx, p: rip.Project, mut e: rip.enc.Params, s: rip.store.Settings, env: rip.macros.Env, chunk: Option<rip.enc.Chunk>, slot: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
     let passes = rip.enc.passes(e, p.encoder)
+    if chunk is .Some(k) { rip.hdr.slice(c, p, mut e, s.tools, k, slot)? }
     let frames = match chunk { .Some(k) => k.last - k.first + 1, .None => rip.enc.encoded_frames(e, p.out_frames) }
     for i in 0..passes.len() {
         let title = "Video encoding${if passes.len() > 1 { ", pass ${i + 1} of ${passes.len()}" } else { "" }}${match chunk { .Some(k) => ", chunk ${k.name[6..k.name.len()].clone()}", .None => "" }}"
@@ -135,7 +136,7 @@ fn video_step(c: rip.runner.Ctx, p: rip.Project, e: rip.enc.Params, s: rip.store
 fn do_work(c: rip.runner.Ctx, p: rip.Project, s: rip.store.Settings, env: rip.macros.Env, w: Work) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     match w {
         .Audio(i) => match try audio_step(c, p, s, env, i) { .Ok(f) => Done { track: .Some(i), file: f.clone(), error: .None }, .Err(x) => Done { track: .Some(i), file: "", error: .Some(x.clone()) } }
-        .Video { chunk, slot } => match try video_step(c, p, rip.source.params(p), s, env, chunk, slot) { .Ok(_) => Done { track: .None, file: "", error: .None }, .Err(x) => Done { track: .None, file: "", error: .Some(x.clone()) } }
+        .Video { chunk, slot } => { let e = rip.source.params(p); match try video_step(c, p, mut e, s, env, chunk, slot) { .Ok(_) => Done { track: .None, file: "", error: .None }, .Err(x) => Done { track: .None, file: "", error: .Some(x.clone()) } } }
     }
 }
 
@@ -173,11 +174,17 @@ pub fn hooks(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings, whe
 
 /// Runs the commands the user attached to `when`.
 pub fn events(c: rip.runner.Ctx, s: rip.store.Settings, env: rip.macros.Env, when: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let file = ""
     for x in s.events {
         if !x.active || x.when != when || x.command.trim().is_empty() || !holds(x, env) { continue }
-        let r = try rip.runner.run(c, rip.runner.Step { title: "Event: ${x.name}", command: rip.macros.expand(env, x.command, .Shell), slot: 90 })
+        if own_command(x.command) { rip.runner.append(c.log, "Event ${x.name}: the project can't be changed at \"$when\".\n"); continue }
+        // The command can read the project, but by now changes to it would come too late.
+        if file.is_empty() && !env.project.temp_dir.is_empty() { let f = env.project.temp("_event.brip"); let ok: Option<()> = try rip.store.save_project(f, env.project); if ok.is_some() { file = f } }
+        let q = rip.runner.Ctx { dir: c.dir.clone(), log: c.log.clone(), job: c.job.clone(), bash: c.bash.clone(), nice: c.nice, project: file.clone(), me: std.sys.Process.self_path() ?? "" }
+        let r = try rip.runner.run(q, rip.runner.Step { title: "Event: ${x.name}", command: rip.macros.expand(env, x.command, .Shell), slot: 90 })
         match r { .Ok(_) => {}, .Err(e) => rip.runner.append(c.log, "Event ${x.name} failed: $e\n") }
     }
+    if !file.is_empty() { let _: Option<()> = try std.sys.Fs.remove(file) }
 }
 
 pub fn holds(x: rip.store.Event, env: rip.macros.Env) -> bool {
@@ -242,11 +249,17 @@ fn identify_all(p: rip.Project, tools: rip.tools.Tools, videos: Vec<str>) -> Vec
 pub fn process(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { rip.runner.StepError } {
     let p = project.clone()
     if !rip.files.exists(p.source) { fail failed("Source", "${p.source} does not exist.") }
-    if p.target == p.source { fail failed("Target", "The target would overwrite the source.") }
     std.sys.Fs.make_dir_all(p.temp_dir) catch { std.sys.IoError { .. } => fail failed("Temp folder", "Could not create ${p.temp_dir}.") }
     let begin = rip.runner.now_ms()
     p = hooks(c, p, s, "Before Job Processed")
     p = hooks(c, p, s, "Before Processing")
+    let hit = rip.source.overwrites(p)
+    if !hit.is_empty() { fail failed("Target", "The target would overwrite $hit.") }
+    claim(p)
+    let lock: std.os.Fd = std.sys.Fs.open(p.temp("_lock"), std.sys.OpenHow.Append) catch { std.sys.IoError { .. } => fail failed("Temp folder", "Could not write to ${p.temp_dir}.") }
+    defer std.sys.Fs.close_quiet(move lock)
+    let mine: Option<()> = try std.sys.Fs.lock(lock, std.os.FlockMode.ExclusiveNonBlocking)
+    if mine.is_none() { fail failed("Target", "Another job is writing ${p.target} right now.") }
     let e = rip.source.params(p)
     rip.source.refresh(mut p, s)
     if !p.script_error.is_empty() { fail failed("Filters", p.script_error) }
@@ -335,7 +348,7 @@ pub fn process(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings) n
     rip.runner.log_header(c, "Done")
     rip.runner.append(c.log, "Size: ${rip.files.size(p.target) / 1048576} MiB\nTime: ${rip.calc.clock((rip.runner.now_ms() - begin).to_f64() / 1000.0)}\n")
     events(c, s, env, "After Job Processed")
-    let copy = "${c.dir}/logs/${rip.files.base(p.target)}.log"
+    let copy = "${c.dir}/logs/${rip.files.name(p.temp(""))}.log"
     if rip.store.read_text(c.log) is .Some(t) { let _: Option<()> = try rip.store.save_text(copy, t) }
     if p.opts.delete_temp && same { clean(p) }
 }
@@ -366,15 +379,33 @@ fn thumbnails(c: rip.runner.Ctx, p: rip.Project, s: rip.store.Settings) needs { 
     let _ = rip.runner.run(c, rip.runner.Step { title: "Thumbnails", command: "${rip.enc.esc(s.tools.path("ffmpeg"))} -y -hide_banner -i ${rip.enc.esc(p.target)} -map 0:v:0 -vf ${rip.enc.quote(vf)} -frames:v 1 -update 1 ${rip.enc.esc("${rip.files.stem(p.target)}_thumbnails.jpg")}", seconds: p.out_seconds() })?
 }
 
+/// The names in the temp folder that belong to this target.
+fn own(p: rip.Project) -> Vec<str> needs { std.sys.Fs } {
+    let start = rip.files.name(p.temp(""))
+    let out: Vec<str> = []
+    for f in rip.files.list(p.temp_dir) { if f.starts_with(start) { out.push(f.clone()) } }
+    out
+}
+
+/// Notes which files were there before the first job for this target, so that [[rip.job.clean]] leaves them alone.
+fn claim(p: rip.Project) needs { std.sys.Fs } {
+    let note = p.temp("_found")
+    if rip.files.exists(note) { return }
+    let _: Option<()> = try rip.store.save_text(note, std.text.join(own(p), "\n"))
+}
+
 /// Deletes the files this job made in the temp folder, and the folder once it is empty.
 fn clean(p: rip.Project) needs { std.sys.Fs } {
-    let own = "${rip.files.base(p.target)}"
-    for f in rip.files.list(p.temp_dir) {
-        let rest = if f.starts_with(own) { f[own.len()..f.len()].clone() } else { "" }
-        if rest.starts_with("_out") || rest.starts_with("_audio") || rest.starts_with("_sub") || rest.starts_with("_chapters") || rest.starts_with("_chunks") || rest.starts_with("_tags") || rest.starts_with("_dv") || rest.starts_with("_hdr10plus") || rest == ".${rip.script.ext(p.engine)}" {
-            let _: Option<()> = try std.sys.Fs.remove(rip.files.join(p.temp_dir, f))
-        }
+    let start = rip.files.name(p.temp(""))
+    let .Some(note) = rip.store.read_text(p.temp("_found")) else { return }
+    let found = note.split("\n")
+    for f in own(p) {
+        let rest = f[start.len()..f.len()].clone()
+        if found.contains(f) { continue }
+        for x in ["_out", "_audio", "_sub", "_chapters", "_chunks", "_tags", "_dv", "_hdr10plus", "_lock"] { if rest.starts_with(x) { let _: Option<()> = try std.sys.Fs.remove(rip.files.join(p.temp_dir, f)); break } }
+        if rest == ".${rip.script.ext(p.engine)}" { let _: Option<()> = try std.sys.Fs.remove(rip.files.join(p.temp_dir, f)) }
     }
+    let _: Option<()> = try std.sys.Fs.remove(p.temp("_found"))
 }
 
 /// Encodes a few short parts at a fixed quality to see how many bits this source needs.
@@ -399,6 +430,7 @@ pub fn comp_check(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings
     }
     p.muxer.name = "MKV (mkvmerge)"
     p.target = "${rip.files.stem(p.target)}_CompCheck.mkv"
+    claim(p)
     let env = env_of(p, e, s, c.dir)
     rip.store.save_text(rip.source.script_path(p), rip.source.script_text(p, s)) catch { std.sys.IoError { .. } => fail failed("Compressibility check", "Could not write to ${p.temp_dir}.") }
     let out = encoder_out(p, e, s.tools)
@@ -416,6 +448,15 @@ pub fn comp_check(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings
         while rip.calc.percent(r) < aim && r.width >= 736 { r.width -= 16; r.height = rip.calc.round_mod(r.width.to_f64() / rip.calc.target_dar(r), r.opts.output_mod) }
     }
     r
+}
+
+/// Whether a worker is running: it holds the lock for as long as it lives.
+pub fn working(dir: str) -> bool needs { std.sys.Fs } {
+    if !rip.files.exists("$dir/worker.lock") { return false }
+    let f: std.os.Fd = std.sys.Fs.open("$dir/worker.lock", std.sys.OpenHow.Append) catch { std.sys.IoError { .. } => return false }
+    defer std.sys.Fs.close_quiet(move f)
+    let free: Option<()> = try std.sys.Fs.lock(f, std.os.FlockMode.ExclusiveNonBlocking)
+    free.is_none()
 }
 
 /// Works through the job list until it is empty or the user stops it. Only one worker runs at a time.

@@ -91,29 +91,37 @@ fn step(c: rip.runner.Ctx, title: str, command: str, seconds: f64) -> str needs 
 
 fn hevc_feed(p: rip.Project, t: rip.tools.Tools) -> str { "${rip.enc.esc(t.path("ffmpeg"))} -hide_banner -probesize 50M -i ${rip.enc.esc(p.source)} -map 0:v:0 -c:v copy -bsf:v hevc_mp4toannexb -f hevc - | " }
 
+/// The name a file has until it is complete, so that a stopped extraction leaves nothing that looks finished.
+fn part(c: rip.runner.Ctx, f: str) -> str needs { std.sys.Clock } { "${rip.files.stem(f)}_${rip.files.mark("${c.dir} ${c.log}")}_${rip.runner.now_ms()}.part" }
+
 /// Extracts the metadata of a newly opened source. Returns what could not be done.
 pub fn extract(c: rip.runner.Ctx, mut p: rip.Project, t: rip.tools.Tools) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let notes: Vec<str> = []
     let v = p.video()
     if v.codec != "hevc" { return notes }
+    // The name holds the source's path, size and time, so another video's metadata is never taken for this one's.
+    let st: Option<std.sys.Stat> = try std.sys.Fs.stat(p.source)
+    let key = rip.files.mark("${p.source} ${match st { .Some(x) => "${x.len} ${x.modified.ns}", .None => "" }}")
     if v.dv_profile > 0 && !rip.files.exists(p.dv_file) {
-        let out = rip.files.join(p.temp_dir, "HDRDVmetadata.rpu")
+        let out = rip.files.join(p.temp_dir, "HDRDVmetadata_$key.rpu")
+        let tmp = part(c, out)
         if !t.has("dovi_tool") { notes.push("The source has Dolby Vision. Install dovi_tool to keep it.") }
         else {
             if !rip.files.exists(out) {
-                match try step(c, "Extract Dolby Vision metadata", "${hevc_feed(p, t)}${rip.enc.esc(t.path("dovi_tool"))} extract-rpu - -o ${rip.enc.esc(out)}", p.media.seconds) {
+                match try step(c, "Extract Dolby Vision metadata", "${hevc_feed(p, t)}${rip.enc.esc(t.path("dovi_tool"))} extract-rpu - -o ${rip.enc.esc(tmp)} && mv -f ${rip.enc.esc(tmp)} ${rip.enc.esc(out)}", p.media.seconds) {
                     .Ok(log) => if log.contains("Discarding") || log.contains("Unexpected RPU") { let _: Option<()> = try std.sys.Fs.remove(out); notes.push("The Dolby Vision metadata is damaged and was not taken over.") }
-                    .Err(_) => { let _: Option<()> = try std.sys.Fs.remove(out); notes.push("Dolby Vision metadata could not be extracted.") }
+                    .Err(_) => { let _: Option<()> = try std.sys.Fs.remove(tmp); notes.push("Dolby Vision metadata could not be extracted.") }
                 }
             }
             if rip.files.size(out) > 100 { p.dv_file = out }
         }
     }
     if v.hdr10plus && !rip.files.exists(p.hdr10plus_file) {
-        let out = rip.files.join(p.temp_dir, "HDR10PlusMetadata.json")
+        let out = rip.files.join(p.temp_dir, "HDR10PlusMetadata_$key.json")
+        let tmp = part(c, out)
         if !t.has("hdr10plus_tool") { notes.push("The source has HDR10+. Install hdr10plus_tool to keep it.") }
         else {
-            if !rip.files.exists(out) { if (try step(c, "Extract HDR10+ metadata", "${hevc_feed(p, t)}${rip.enc.esc(t.path("hdr10plus_tool"))} extract -o ${rip.enc.esc(out)} -", p.media.seconds)).is_err() { let _: Option<()> = try std.sys.Fs.remove(out); notes.push("HDR10+ metadata could not be extracted.") } }
+            if !rip.files.exists(out) { if (try step(c, "Extract HDR10+ metadata", "${hevc_feed(p, t)}${rip.enc.esc(t.path("hdr10plus_tool"))} extract -o ${rip.enc.esc(tmp)} - && mv -f ${rip.enc.esc(tmp)} ${rip.enc.esc(out)}", p.media.seconds)).is_err() { let _: Option<()> = try std.sys.Fs.remove(tmp); notes.push("HDR10+ metadata could not be extracted.") } }
             if rip.files.size(out) > 100 { p.hdr10plus_file = out }
         }
     }
@@ -123,7 +131,8 @@ pub fn extract(c: rip.runner.Ctx, mut p: rip.Project, t: rip.tools.Tools) -> Vec
 pub fn areas(c: rip.runner.Ctx, p: rip.Project, t: rip.tools.Tools) -> Areas needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if !rip.files.exists(p.dv_file) || !t.has("dovi_tool") { return Areas {} }
     let out = "${rip.files.stem(p.dv_file)}_L5.json"
-    if !rip.files.exists(out) { let _: Option<str> = try step(c, "Read the active picture area", "${rip.enc.esc(t.path("dovi_tool"))} export -i ${rip.enc.esc(p.dv_file)} --data ${rip.enc.esc("level5=$out")}", 0.0) }
+    let tmp = part(c, out)
+    if !rip.files.exists(out) { let _: Option<str> = try step(c, "Read the active picture area", "${rip.enc.esc(t.path("dovi_tool"))} export -i ${rip.enc.esc(p.dv_file)} --data ${rip.enc.esc("level5=$tmp")} && mv -f ${rip.enc.esc(tmp)} ${rip.enc.esc(out)}", 0.0) }
     parse_areas(rip.store.read_text(out) ?? "")
 }
 
@@ -215,6 +224,30 @@ pub fn prepare(c: rip.runner.Ctx, p: rip.Project, mut e: rip.enc.Params, t: rip.
     }
 }
 fn save(path: str, text: str) needs { std.sys.Fs } fails { rip.runner.StepError } { rip.store.save_text(path, text) catch { std.sys.IoError { .. } => fail rip.runner.StepError.Failed { title: "HDR metadata", why: "Could not write $path." } } }
+
+/// Cuts the metadata to the frames of one chunk; every encoder counts from its own first frame.
+pub fn slice(c: rip.runner.Ctx, p: rip.Project, mut e: rip.enc.Params, t: rip.tools.Tools, k: rip.enc.Chunk, slot: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+    let part: Vec<rip.Range> = [rip.Range { start: k.first, end: k.last }]
+    let dv = param(e, list(DV))
+    if !dv.is_empty() && !e.str(dv).is_empty() && rip.files.exists(e.str(dv)) && t.has("dovi_tool") {
+        let tool = rip.enc.esc(t.path("dovi_tool"))
+        let conf = p.temp("_dv${k.name}.json")
+        let out = p.temp("_dv${k.name}.rpu")
+        let n = rpu_frames(chunk_step(c, "Read Dolby Vision metadata", "$tool info -s -i ${rip.enc.esc(e.str(dv))}", slot)?)
+        save(conf, removed(part, n))?
+        let _ = chunk_step(c, "Dolby Vision metadata of${k.name.replace("_", " ")}", "$tool editor -i ${rip.enc.esc(e.str(dv))} -j ${rip.enc.esc(conf)} -o ${rip.enc.esc(out)}", slot)?
+        e.set_str(dv, out)
+    }
+    let plus = param(e, list(PLUS))
+    if !plus.is_empty() && !e.str(plus).is_empty() && rip.files.exists(e.str(plus)) && t.has("hdr10plus_tool") {
+        let conf = p.temp("_hdr10plus${k.name}_edit.json")
+        let out = p.temp("_hdr10plus${k.name}.json")
+        save(conf, removed(part, if p.ranges.is_empty() { p.video().frames } else { p.out_frames }))?
+        let _ = chunk_step(c, "HDR10+ metadata of${k.name.replace("_", " ")}", "${rip.enc.esc(t.path("hdr10plus_tool"))} editor ${rip.enc.esc(e.str(plus))} -j ${rip.enc.esc(conf)} -o ${rip.enc.esc(out)}", slot)?
+        e.set_str(plus, out)
+    }
+}
+fn chunk_step(c: rip.runner.Ctx, title: str, command: str, slot: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } { rip.runner.run(c, rip.runner.Step { title: title.clone(), command: command.clone(), slot })? }
 
 /// Reads `Frames: 200` from `dovi_tool info -s`.
 pub fn rpu_frames(info: str) -> u64 {

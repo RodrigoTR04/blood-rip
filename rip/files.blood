@@ -59,3 +59,31 @@ pub fn size(p: str) -> u64 needs { std.sys.Fs } {
     let st: Option<std.sys.Stat> = try std.sys.Fs.lstat(p)
     match st { .Some(s) => s.len, .None => 0 }
 }
+
+/// A short number that differs between different texts, for unique file names.
+pub fn mark(s: str) -> str {
+    let a: u64 = 7
+    let b: u64 = 11
+    for i in 0..s.len() { let c = s.byte(i).to_u64() + 1; a = (a * 263 + c) % 1000003; b = (b * 1031 + c) % 999983 }
+    "$a$b"
+}
+
+/// The path without links and `..`; the path itself when it doesn't exist.
+fn real(p: str) -> str needs { std.sys.Fs } { let r: Option<str> = try std.sys.Fs.resolve(p); r ?? p.clone() }
+
+/// Whether two paths lead to the same file, also through links.
+pub fn same(a: str, b: str) -> bool needs { std.sys.Fs } {
+    if a.is_empty() || b.is_empty() { return false }
+    let x = real(a)
+    let y = real(b)
+    if a == b || x == y { return true }
+    let s: Option<std.sys.Stat> = try std.sys.Fs.stat(x)
+    let t: Option<std.sys.Stat> = try std.sys.Fs.stat(y)
+    match (s, t) { (.Some(m), .Some(n)) => m.inode != 0 && m.inode == n.inode && m.inode_hi == n.inode_hi && m.dev == n.dev, _ => false }
+}
+
+/// Whether the path is a program: a file that may be run.
+pub fn runnable(p: str) -> bool needs { std.sys.Fs } {
+    let s: Option<std.sys.Stat> = try std.sys.Fs.stat(real(p))
+    match s { .Some(m) => m.kind == .File && (m.mode == 0 || m.mode & 73 != 0 || ext(p) == "exe"), .None => false }
+}

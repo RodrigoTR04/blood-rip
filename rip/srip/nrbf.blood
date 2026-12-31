@@ -168,7 +168,7 @@ fn Reader.value(mut r: Reader, depth: u64) -> Val fails { Bad } {
             let total: u64 = 1
             for _ in 0..rank {
                 total = total * r.count(0)?
-                if total > 10000000 { fail Bad { why: "an array is too large", at: r.at } }
+                if total > 1000000 { fail Bad { why: "an array is too large", at: r.at } }
             }
             if shape >= 3 { for _ in 0..rank { let _ = r.i32()? } }
             let k = r.byte()?
@@ -183,7 +183,7 @@ fn Reader.value(mut r: Reader, depth: u64) -> Val fails { Bad } {
         16 | 17 => {
             let id = r.i32()?
             let n = r.i32()?
-            if n < 0 || n > 10000000 { fail Bad { why: "a list is too large", at: r.at } }
+            if n < 0 || n > 1000000 { fail Bad { why: "a list is too large", at: r.at } }
             r.array(id, n.to_u64(), 2, 0, depth)?
         }
         _ => fail Bad { why: "unknown record $tag", at: r.at - 1 }

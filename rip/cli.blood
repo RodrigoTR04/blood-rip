@@ -96,6 +96,7 @@ fn make(a: Args, dir: str, s: rip.store.Settings) -> Result<rip.Project, str> ne
     let files: Vec<str> = []
     let here = std.sys.Env.var("PWD") ?? "."
     for f in a.files { files.push(if f.starts_with("/") { f.clone() } else { rip.files.join(here, f) }) }
+    if files.len() > 1 && !a.merge { return .Err("Several files were given. Use --merge to join them, or `batch` for one job each.") }
     let c = ctx(dir, s)
     let what = ""
     for (k, v) in a.opts { if k == "--playlist" { what = v.clone() } }
@@ -144,7 +145,7 @@ fn make(a: Args, dir: str, s: rip.store.Settings) -> Result<rip.Project, str> ne
 
 fn say(s: str) needs { std.sys.Stdio } { let _: Option<()> = try std.sys.Stdio.write_out(std.bytes.of_str("$s\n").view_of()) }
 
-fn tips(p: rip.Project, s: rip.store.Settings) -> Vec<rip.assistant.Tip> needs { std.sys.Fs } { rip.assistant.check(p, rip.source.params(p), s.tools, rip.files.exists(p.target)) }
+fn tips(p: rip.Project, s: rip.store.Settings) -> Vec<rip.assistant.Tip> needs { std.sys.Fs } { rip.assistant.check_all(p, rip.source.params(p), s.tools) }
 
 pub fn playlist_text(p: rip.bluray.Playlist) -> str {
     let t: Vec<str> = []
@@ -157,6 +158,8 @@ pub fn job_path(p: rip.Project) -> str { p.temp(".brip") }
 
 /// Sends a signal to everything the worker runs.
 pub fn signal_all(dir: str, name: str) needs { std.sys.Process, std.sys.Fs } {
+    // Without a worker the numbers are left over, and by now other programs may have them.
+    if !rip.job.working(dir) { return }
     for f in rip.files.list("$dir/status") {
         let st: Option<rip.runner.Status> = try std.json.decode<rip.runner.Status>(rip.store.read_text("$dir/status/$f") ?? "")
         let .Some(x) = st else { continue }

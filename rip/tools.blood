@@ -99,7 +99,7 @@ pub fn Tools.scan(mut t: Tools, extra: str) needs { std.sys.Fs, std.sys.Env } {
         for d in dirs {
             for f in files.split(" ") {
                 let p = rip.files.join(d, f)
-                if hit.is_empty() && !d.is_empty() && rip.files.exists(p) { hit = p }
+                if hit.is_empty() && !d.is_empty() && rip.files.runnable(p) { hit = p }
             }
         }
         if !hit.is_empty() { t.found.push(rip.Value { key: name.clone(), value: hit }) }
