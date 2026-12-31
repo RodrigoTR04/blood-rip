@@ -246,6 +246,50 @@ test "ffmpeg encodes with NVENC" {
     assert rip.job.encoder_out(p, open("nvenc"), tools()).ends_with(".h264")
     assert rip.job.encoder_out(p, open("nvenc"), rip.tools.Tools {}).ends_with(".mkv")
 }
+test "NVENC is an encoder of its own" {
+    let p = project(.FFmpeg)
+    let e = open("ffnvenc")
+    let s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.starts_with("ffmpeg ") && s.contains("-c:v hevc_nvenc") && s.contains("-cq 24")
+    std.test.assert_eq("ext", out_ext(e, "ffnvenc", ""), "mkv")
+    e.set_sel("Mode", 1)
+    assert !quality_mode(e, "ffnvenc") && passes(e, "ffnvenc").len() == 1
+    s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-b:v ") && !s.contains("-cq")
+    assert import_line(mut e, "ffnvenc", "-c:v av1_nvenc -preset p7").is_empty()
+    s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-c:v av1_nvenc") && s.contains("-preset p7")
+    assert import_line(mut e, "ffnvenc", "-cq 30").is_empty() && quality_mode(e, "ffnvenc")
+    assert cmd(p, e, "ffnvenc", 1, .None).contains("-cq 30")
+    assert import_line(mut e, "ffnvenc", "-qp 21").is_empty()
+    s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-rc constqp") && s.contains("-qp 21") && !s.contains("-cq")
+}
+test "every graphics card encoder has the same three codecs" {
+    for (id, c) in [("ffnvenc", "nvenc"), ("ffqsv", "qsv"), ("ffvaapi", "vaapi"), ("ffamf", "amf")] {
+        let e = open(id)
+        assert e.defs[e.at("Codec")].options == ["H.265", "H.264", "AV1"] && video_codec(e, id, "") == "hevc"
+        assert cmd(project(.FFmpeg), e, id, 1, .None).contains("-c:v hevc_$c")
+        e.set_sel("Codec", 2)
+        assert !rip.mux.holds("ffmpeg | MOV", video_codec(e, id, "")) && rip.mux.holds("ffmpeg | WEBM", video_codec(e, id, ""))
+    }
+    let v = open("ffvaapi")
+    let t = tools()
+    t.set("VAAPI", "/dev/dri/renderD129")
+    assert command(v, "ffvaapi", Request { project: project(.FFmpeg), tools: t, out: "/v/o.mkv" }).contains("-vaapi_device /dev/dri/renderD129")
+}
+test "the driver's NVENC library is found without a path" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let t = rip.tools.Tools {}
+        t.scan("")
+        assert !t.has("NVENC")
+        std.sys.Fs.make_dir_all("/usr/lib/x86_64-linux-gnu") catch { std.sys.IoError { .. } => {} }
+        std.sys.Fs.write_atomic("/usr/lib/x86_64-linux-gnu/libnvidia-encode.so.1", std.bytes.of_str("x").view_of()) catch { std.sys.IoError { .. } => {} }
+        t.scan("")
+        std.test.assert_eq("path", t.path("NVENC"), "/usr/lib/x86_64-linux-gnu/libnvidia-encode.so.1")
+        assert !t.has("NVEncC")
+    }
+}
 test "NVEncC gets values it accepts" {
     let p = project(.FFmpeg)
     let e = open("nvenc")

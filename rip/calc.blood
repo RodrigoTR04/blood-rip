@@ -56,7 +56,8 @@ pub fn source_dar(p: rip.Project) -> f64 {
     source_par(p).value() * v.width.to_f64() / v.height.to_f64()
 }
 
-pub fn target_dar(p: rip.Project) -> f64 {
+pub fn target_dar(p: rip.Project) -> f64 { let d = upright_dar(p); if p.turned() && d > 0.0 && parse_ratio(p.opts.custom_target_dar).is_none() { 1.0 / d } else { d } }
+fn upright_dar(p: rip.Project) -> f64 {
     if parse_ratio(p.opts.custom_target_dar) is .Some(r) { return r.value() }
     let v = p.video()
     let (cw, ch) = p.cropped()
@@ -67,9 +68,11 @@ pub fn target_dar(p: rip.Project) -> f64 {
 
 pub fn target_par(p: rip.Project) -> Ratio {
     if parse_ratio(p.opts.custom_target_par) is .Some(r) { return r }
-    let (cw, ch) = p.cropped()
+    let (uw, uh) = p.cropped()
+    let (cw, ch) = if p.turned() { (uh, uw) } else { (uw, uh) }
     if parse_ratio(p.opts.custom_target_dar) is .Some(r) { return Ratio.new(r.x * p.height, r.y * p.width) }
-    let par = source_par(p)
+    let upright = source_par(p)
+    let par = if p.turned() { Ratio.new(upright.y, upright.x) } else { upright }
     if cw == 0 || ch == 0 || (p.width == cw && p.height == ch) { return simple(par) }
     let scale = Ratio.new(cw * p.height, ch * p.width)
     simple(Ratio.new(par.x * scale.x, par.y * scale.y))

@@ -3,6 +3,72 @@ namespace rip.mux
 
 pub const NAMES: [str; 20] = ["MKV (mkvmerge)", "MP4 (mp4box)", "WebM (mkvmerge)", "ffmpeg | MKV", "ffmpeg | MP4", "ffmpeg | WEBM", "ffmpeg | MOV", "ffmpeg | AVI", "ffmpeg | TS", "ffmpeg | ASF", "ffmpeg | FLV", "ffmpeg | ISMV", "ffmpeg | IVF", "ffmpeg | MPG", "ffmpeg | MXF", "ffmpeg | NUT", "ffmpeg | OGG", "ffmpeg | WMV", "Command Line", "No Muxing"]
 
+/// The file formats as people know them: extension, title, and what each is good for. The last two aren't file types.
+pub const FORMATS: [(str, str, str); 17] = [
+    ("mkv", "MKV", "Holds every kind of video, audio and subtitles"),
+    ("mp4", "MP4", "Plays almost everywhere: phones, TVs and browsers"),
+    ("webm", "WebM", "For websites, with AV1 or VP9 video and Opus audio"),
+    ("mov", "MOV", "For Apple programs and video editors"),
+    ("ts", "TS", "For TV recordings and streaming"),
+    ("avi", "AVI", "For old players and programs"),
+    ("mpg", "MPG", "For DVDs and old players"),
+    ("mxf", "MXF", "For TV studios and video editors"),
+    ("ogg", "OGG", "Free format for Theora video"),
+    ("flv", "FLV", "For old web players and live streams"),
+    ("ismv", "ISMV", "For Microsoft's Smooth Streaming"),
+    ("asf", "ASF", "For Windows Media"),
+    ("wmv", "WMV", "For Windows Media"),
+    ("ivf", "IVF", "Only AV1, VP8 or VP9 video, for testing"),
+    ("nut", "NUT", "ffmpeg's own format"),
+    ("Command Line", "Own Command", "A command you write puts the file together"),
+    ("No Muxing", "Video Only", "Keeps the encoder's file as it is, without audio"),
+]
+pub fn format_of(name: str) -> u64 {
+    let e = ext(name)
+    for i in 0..FORMATS.len() { let (k, _, _) = FORMATS[i]; if k == e || k == name { return i } }
+    0
+}
+pub fn format_title(name: str) -> str { let (_, t, _) = FORMATS[format_of(name)]; t.clone() }
+/// The containers that write this format. Usually ffmpeg and a program made for the format can.
+pub fn writers(format: u64) -> Vec<str> {
+    let (k, _, _) = FORMATS[format]
+    let out: Vec<str> = []
+    for n in NAMES { if ext(n) == k || n == k { out.push(n.clone()) } }
+    out
+}
+/// The container for a format: the first that takes the encoder's file type `out` and whose program is installed.
+pub fn pick(format: u64, out: str, tools: rip.tools.Tools) -> str {
+    let l = writers(format)
+    for n in l { if takes(n, out) && tools.has(tool(n)) { return n.clone() } }
+    for n in l { if tools.has(tool(n)) { return n.clone() } }
+    l[0].clone()
+}
+/// Whether a format can hold a video codec. Unknown codecs are left to the program that writes the file.
+pub fn holds(name: str, codec: str) -> bool {
+    if codec.is_empty() { return true }
+    let web = codec == "av1" || codec == "vp8" || codec == "vp9"
+    match ext(name) {
+        "webm" | "ivf" => web
+        "mp4" | "ismv" => !rip.files.is_one(["vp8", "theora", "ffv1", "utvideo", "cfhd", "prores", "r210", "v210"], codec)
+        "mov" => !web && codec != "theora" && codec != "vvc"
+        "ts" => !web && codec != "theora" && codec != "ffv1" && codec != "prores"
+        _ => true
+    }
+}
+/// The tags people fill in most. A project keeps the first name; the others are what Matroska and MP4Box call it.
+pub const TAGS: [(str, str, str, str); 7] = [
+    ("artist", "Actors", "ARTIST", "artist"), ("director", "Director", "DIRECTOR", "director"), ("date", "Release Date", "DATE_RELEASED", "created"),
+    ("genre", "Genre", "GENRE", "genre"), ("comment", "Comment", "COMMENT", "comment"), ("description", "Description", "DESCRIPTION", "desc"), ("synopsis", "Plot", "SYNOPSIS", "ldesc"),
+]
+pub fn is_common_tag(key: str) -> bool { for (k, _, _, _) in TAGS { if k == key { return true } }; false }
+fn tag_name(key: str, mkv: bool) -> str { for (k, _, m, b) in TAGS { if k == key { return if mkv { m.clone() } else { b.clone() } } }; key.clone() }
+pub fn tag(m: rip.Muxer, key: str) -> str { for t in m.tags { if t.key == key { return t.value.clone() } }; "" }
+/// Sets a tag, or takes it out when `value` is empty.
+pub fn set_tag(mut m: rip.Muxer, key: str, value: str) {
+    for i in 0..m.tags.len() { if m.tags[i].key == key { if value.is_empty() { let _ = m.tags.try_remove(i) } else { m.tags[i].value = value.clone() }; return } }
+    if !value.is_empty() { m.tags.push(rip.Value { key: key.clone(), value: value.clone() }) }
+}
+
 fn is_ffmpeg(name: str) -> bool { name.starts_with("ffmpeg | ") }
 
 /// The container's extension, or empty when the encoder's own file is the result.
@@ -40,6 +106,7 @@ pub fn for_ext(e: str, tools: rip.tools.Tools) -> str {
 /// The container to use when `name` can't hold what the encoder writes: the same file type if possible.
 pub fn fitting(name: str, e: str) -> str {
     if e.is_empty() || takes(name, e) { return name.clone() }
+    for n in writers(format_of(name)) { if ext(n) == ext(name) && takes(n, e) { return n.clone() } }
     if ext(name) != "mkv" && takes("MP4 (mp4box)", e) { "MP4 (mp4box)" } else { "ffmpeg | MKV" }
 }
 
@@ -197,7 +264,7 @@ fn mp4box(p: rip.Project, tools: rip.tools.Tools, videos: Vec<str>) -> str {
     let tags: Vec<str> = []
     if !m.title.is_empty() { tags.push("name=${box_name(m.title)}") }
     if !m.cover.is_empty() { tags.push("cover=${m.cover}") }
-    for v in m.tags { tags.push("${v.key}=${box_name(v.value)}") }
+    for v in m.tags { tags.push("${tag_name(v.key, false)}=${box_name(v.value)}") }
     if !tags.is_empty() { s.push(" -itags ${q(std.text.join(tags, ":"))}") }
     "$s -new ${q(p.target)}"
 }
@@ -266,7 +333,7 @@ fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">"
 /// Matroska's global tags file.
 pub fn tags_xml(tags: Vec<rip.Value>) -> str {
     let s = "<Tags>\n"
-    for t in tags { s.push("  <Tag><Simple><Name>${xml(t.key)}</Name><String>${xml(t.value)}</String></Simple></Tag>\n") }
+    for t in tags { s.push("  <Tag><Simple><Name>${xml(tag_name(t.key, true))}</Name><String>${xml(t.value)}</String></Simple></Tag>\n") }
     s.push("</Tags>\n")
     s
 }

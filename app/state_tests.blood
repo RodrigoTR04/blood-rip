@@ -105,7 +105,7 @@ test "lists know their entries and the chosen one" {
     assert chosen.is_some()
     let (gone, _, _) = choices(s, "track-profile:7")
     assert gone.is_empty()
-    for id in ["bar:File", "bar:Scripts", "muxer", "engine", "add-filter", "add-track", "o-profile", "o-cca", "template", "resize", "zoom", "s-finish"] {
+    for id in ["bar:File", "bar:Scripts", "format", "writer", "kind:0", "kind:5", "engine", "add-filter", "add-track", "o-profile", "o-cca", "template", "resize", "zoom", "s-finish"] {
         s.templates = ["a"]
         s.profiles = rip.script.profiles(s.p.engine)
         let (list, _, _) = choices(s, id)
@@ -116,6 +116,45 @@ test "lists know their entries and the chosen one" {
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         assert w.rect_of(ui.key("root").child("popup")).is_some()
     }
+}
+test "formats and filters are picked by name" {
+    provide { std.sys.MemFs } {
+        let s = film()
+        s.profiles = rip.script.profiles(.FFmpeg)
+        s.choose("format", 1)
+        assert rip.mux.format_title(s.p.muxer.name) == "MP4" && s.p.target == "/v/out.mp4"
+        let (list, notes, _) = choices(s, "format")
+        assert list[2] == "WebM" && notes[2] == "not for H.264" && !notes[0].starts_with("not for")
+        s.choose("kind:4", 1)
+        assert s.p.filters[2].category == "Rotation" && s.p.width == 360 && s.p.height == 640 && rip.calc.target_dar(s.p) < 1.0 && !rip.calc.needs_ar_flag(s.p)
+        s.choose("kind:4", 0)
+        assert kind_name(s, 4) == "Off" && s.p.width == 640
+        s.choose("kind:5", 2)
+        assert kind_name(s, 5) == "24" && s.p.filter_on("Frame Rate")
+        s.text("tag-common:1", "Someone")
+        assert rip.mux.tag(s.p.muxer, "director") == "Someone" && rip.mux.tags_xml(s.p.muxer.tags).contains("<Name>DIRECTOR</Name>")
+        s.text("tag-common:1", "")
+        assert s.p.muxer.tags.is_empty()
+    }
+}
+test "NVENC and MP4 go together in either order" {
+    provide { std.sys.MemFs } {
+        for first in [true, false] {
+            let s = film()
+            for n in ["ffmpeg", "MP4Box", "mkvmerge", "NVENC"] { s.set.tools.set(n, "/b/$n") }
+            let nvenc: u64 = 0
+            for i in 0..rip.enc.CATALOG.len() { let (k, _, _) = rip.enc.CATALOG[i]; if k == "ffnvenc" { nvenc = i } }
+            if first { s.choose("encoder", nvenc); s.choose("format", 1) } else { s.choose("format", 1); assert s.p.muxer.name == "MP4 (mp4box)"; s.choose("encoder", nvenc) }
+            assert s.p.encoder == "ffnvenc" && s.p.muxer.name == "ffmpeg | MP4" && s.p.target == "/v/out.mp4"
+        }
+    }
+}
+test "ffmpeg's codec list leaves out the graphics cards" {
+    let s = film()
+    s.p.encoder = "ffmpeg"
+    let (list, _, _) = choices(s, "param:Codec")
+    for t in list { assert !t.contains("Nvidia") && !t.contains("Intel") && !t.contains("AMD") && !t.contains("VAAPI") }
+    assert list.contains("SVT-AV1") && list.contains("VP | VP9")
 }
 test "a list stays inside the window" {
     let (_, below) = place(ui.Rect.new(100.0, 100.0, 80.0, 30.0), 200.0, 300.0, 1000.0, 700.0)

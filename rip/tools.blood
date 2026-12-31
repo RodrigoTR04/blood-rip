@@ -2,7 +2,7 @@
 namespace rip.tools
 
 /// `(name, file names to look for, what it does)`.
-pub const CATALOG: [(str, str, str); 46] = [
+pub const CATALOG: [(str, str, str); 50] = [
     ("curl", "curl", "Checks for updates."),
     ("systemctl", "systemctl", "Standby and shutdown after the last job."),
     ("notify-send", "notify-send", "Tells you when the jobs are done."),
@@ -22,7 +22,11 @@ pub const CATALOG: [(str, str, str); 46] = [
     ("aomenc", "aomenc", "AV1 reference encoder."),
     ("rav1e", "rav1e", "AV1 encoder written in Rust."),
     ("vvencFFapp", "vvencFFapp vvencapp", "H.266 encoder."),
-    ("NVEncC", "nvencc NVEncC64 NVEncC", "NVIDIA hardware encoder."),
+    ("NVENC", "libnvidia-encode.so.1", "NVIDIA hardware encoding through ffmpeg. Part of the NVIDIA driver."),
+    ("Quick Sync", "0x8086", "Intel hardware encoding through ffmpeg."),
+    ("VAAPI", "0x1002 0x8086", "AMD and Intel hardware encoding through ffmpeg."),
+    ("AMF", "libamfrt64.so.1", "AMD hardware encoding with AMD's own driver, through ffmpeg."),
+    ("NVEncC", "nvencc NVEncC64 NVEncC", "Separate NVIDIA encoder with more options. NVENC works without it."),
     ("QSVEncC", "qsvencc QSVEncC64 QSVEncC", "Intel hardware encoder."),
     ("VCEEncC", "vceencc VCEEncC64 VCEEncC", "AMD hardware encoder."),
     ("vspipe", "vspipe", "Runs VapourSynth scripts."),
@@ -90,12 +94,28 @@ pub fn Tools.set(mut t: Tools, name: str, path: str) {
     t.custom = rest
 }
 
+/// Where distributions keep the driver's libraries, which are not in `PATH`.
+const LIB_DIRS: [str; 7] = ["/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib", "/usr/local/lib64", "/usr/local/lib", "/run/opengl-driver/lib"]
+
+/// The device of the first graphics card from one of these makers.
+fn card(makers: Vec<str>) -> str needs { std.sys.Fs } {
+    for n in rip.files.list("/sys/class/drm") {
+        if !n.starts_with("renderD") { continue }
+        let id: Option<str> = try std.sys.Fs.read_text("/sys/class/drm/$n/device/vendor")
+        if id is .Some(v) { if makers.contains(v.trim()) { return "/dev/dri/$n" } }
+    }
+    ""
+}
+
 /// Searches `extra` (StaxRip's own Apps folder) and then `PATH`.
 pub fn Tools.scan(mut t: Tools, extra: str) needs { std.sys.Fs, std.sys.Env } {
     t.found = []
     let dirs = "$extra:${std.sys.Env.var("PATH") ?? ""}".split(":")
     for (name, files, _) in CATALOG {
         let hit = ""
+        // ffmpeg loads this library itself, so only its presence matters.
+        if name == "Quick Sync" || name == "VAAPI" { hit = card(files.split(" ")) }
+        else if name == "NVENC" || name == "AMF" { for d in LIB_DIRS { let p = rip.files.join(d, files); if hit.is_empty() && rip.files.exists(p) { hit = p } } }
         for d in dirs {
             for f in files.split(" ") {
                 let p = rip.files.join(d, f)

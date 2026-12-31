@@ -76,7 +76,7 @@ fn preview(mut v: ui.View<Msg>, l: Look, s: State, w: f32, h: f32) {
 }
 
 /// The parameters people change most, by the names the encoders use for them.
-const QUICK: [str; 22] = ["Codec", "-c:v", "Preset", "Speed", "Tune", "Mode", "RateMode", "RateControlMode", "Quant", "ConstantRateFactor", "ConstantRateFactorHigh", "ConstantRateFactorLow", "QuantizationParameter", "QuantizationParameterHigh", "QuantizationParameterLow", "CqLevel", "Quantizer", "QVBR", "QVBRAV1", "QP", "QPAV1", "Quality"]
+const QUICK: [str; 26] = ["Codec", "-c:v", "nvenc depth", "Preset", "h264_nvenc preset", "x264/x265 preset", "SvtPreset", "Speed", "Tune", "Mode", "RateMode", "RateControlMode", "Quant", "ConstantRateFactor", "ConstantRateFactorHigh", "ConstantRateFactorLow", "QuantizationParameter", "QuantizationParameterHigh", "QuantizationParameterLow", "CqLevel", "Quantizer", "QVBR", "QVBRAV1", "QP", "QPAV1", "Quality"]
 
 fn main_page(mut v: ui.View<Msg>, l: Look, s: State) {
     let p = s.p
@@ -137,7 +137,7 @@ fn target_card(mut v: ui.View<Msg>, l: Look, s: State) {
     card(mut v, l, "target", "Save As") { mut v =>
         v.row("r", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "target", "Target file", s.p.target, .Fill); go(mut v, l, "b", "Browse…", "browse", 0) }
         v.row("s", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            menu(mut v, l, s, "muxer", s.p.muxer.name, .Fixed { pt: 190.0 })
+            menu(mut v, l, s, "format", rip.mux.format_title(s.p.muxer.name), .Fixed { pt: 130.0 })
             dim(mut v, l, "o", "${rip.calc.clock(s.p.out_seconds())} at ${rip.enc.fmt(real(rip.enc.fixed(s.p.out_fps(), 3)) ?? 0.0)} fps")
         }
     }
@@ -154,6 +154,7 @@ fn video_card(mut v: ui.View<Msg>, l: Look, s: State) {
             line_of(mut v, l, "size", "File size") { mut v => field(mut v, l, s, "size", "Size in MiB", "${p.size}", .Fixed { pt: 90.0 }); dim(mut v, l, "u", "MiB") }
             line_of(mut v, l, "rate", "Bitrate") { mut v => field(mut v, l, s, "bitrate", "Bitrate", "${p.bitrate}", .Fixed { pt: 90.0 }); dim(mut v, l, "u", "kbit/s") }
         }
+        if p.encoder != "copy" { line_of(mut v, l, "fps", "Frame rate") { mut v => menu(mut v, l, s, "kind:5", kind_name(s, 5), .Fill) } }
         if p.encoder != "copy" { v.row("b", ui.Box { gap: 8.0 }) { mut v => v.space(); btn(mut v, l, "o", "All Options", .Go(.Encoder)) } }
     }
 }

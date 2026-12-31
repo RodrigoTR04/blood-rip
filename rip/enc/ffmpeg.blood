@@ -8,6 +8,48 @@ pub fn defs() -> Vec<rip.enc.Param> {
     d
 }
 
+/// The encoder in the graphics card, by the name ffmpeg ends its codecs with: `nvenc`, `qsv`, `vaapi` or `amf`.
+/// These are ffmpeg's parameters for it, with only its codecs, and the rarely needed ones in a group of their own.
+pub fn gpu_defs(api: str) -> Vec<rip.enc.Param> {
+    let main: Vec<str> = ["Codec", "Mode", "Quality"]
+    if api == "nvenc" { main.push("h264_nvenc preset") }
+    let more: Vec<str> = match api { "nvenc" => ["h264_nvenc profile", "h264_nvenc level", "h264_nvenc_rc"], "qsv" => ["h264_qsv Lookahead", "h264_qsv VCM"], _ => [] }
+    for x in ["Custom", "Decoder", "PipingToolAVS", "PipingToolVS"] { more.push(x.clone()) }
+    let all = defs()
+    let d: Vec<rip.enc.Param> = Vec.with_capacity(20)
+    for id in main { for i in 0..all.len() { if all[i].id == id { d.push(all[i].clone()) } } }
+    if api == "nvenc" { nvenc_more(mut d) }
+    for id in more { for i in 0..all.len() { if all[i].id == id { let x = all[i].clone(); x.path = "Advanced"; d.push(x) } } }
+    for i in 0..d.len() {
+        match d[i].id.clone() {
+            "Codec" => { d[i].options = ["H.265", "H.264", "AV1"]; d[i].values = ["hevc_$api", "h264_$api", "av1_$api"] }
+            // None of them writes a statistics file, so a second pass would only repeat the first.
+            "Mode" => d[i].options = ["Constant Quality", "Average Bitrate"]
+            // Without a quality, ffmpeg encodes everything with 2 Mbit/s.
+            "Quality" => { d[i].init = 24.0; d[i].min = 1.0; d[i].max = 51.0; d[i].step = 1.0; d[i].switches = match api { "nvenc" => ["-cq", "-qp"], "qsv" => ["-global_quality"], "vaapi" => ["-qp"], _ => ["-qp_i", "-qp_p", "-qp_b"] } }
+            "h264_qsv Lookahead" => { d[i].switch = "-look_ahead"; d[i].no_switch = ""; d[i].help_switch = "-look_ahead"; d[i].int_value = true }
+            "h264_qsv VCM" => { d[i].switch = "-vcm"; d[i].no_switch = ""; d[i].help_switch = "-vcm"; d[i].int_value = true }
+            "h264_nvenc preset" => { d[i].options = ["Automatic", "Fastest", "Faster", "Fast", "Medium", "Slow", "Slower", "Slowest"]; d[i].values = ["default", "p1", "p2", "p3", "p4", "p5", "p6", "p7"] }
+            "Custom" => d[i].text = "More switches"
+            _ => {}
+        }
+    }
+    d
+}
+
+fn nvenc_more(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "nvenc depth", kind: .Opt, key: "nvenc depth", path: "Main", text: "Bit Depth", switch: "-pix_fmt", help_switch: "-pix_fmt", options: ["Same as Source", "8 Bit", "10 Bit"], values: ["source", "yuv420p", "p010le"], visible: .Some({ (p: rip.enc.Params) -> bool => p.value_text("Codec") != "h264_nvenc" }) })
+    // Tried on an RTX 4070: H.264 has no ultra high quality, and AV1 is never lossless.
+    d.push(rip.enc.Param { id: "nvenc tune", kind: .Opt, key: "nvenc tune", path: "Main", text: "Tune", switch: "-tune", help_switch: "-tune", options: ["Automatic", "High Quality", "Low Latency", "Ultra Low Latency", "Ultra High Quality", "Lossless"], values: ["auto", "hq", "ll", "ull", "uhq", "lossless"], visible: .Some({ (p: rip.enc.Params) -> bool => p.value_text("Codec") == "hevc_nvenc" }) })
+    d.push(rip.enc.Param { id: "nvenc h264 tune", kind: .Opt, key: "nvenc h264 tune", path: "Main", text: "Tune", switch: "-tune", help_switch: "-tune", options: ["Automatic", "High Quality", "Low Latency", "Ultra Low Latency", "Lossless"], values: ["auto", "hq", "ll", "ull", "lossless"], visible: .Some({ (p: rip.enc.Params) -> bool => p.value_text("Codec") == "h264_nvenc" }) })
+    d.push(rip.enc.Param { id: "nvenc av1 tune", kind: .Opt, key: "nvenc av1 tune", path: "Main", text: "Tune", switch: "-tune", help_switch: "-tune", options: ["Automatic", "High Quality", "Low Latency", "Ultra Low Latency", "Ultra High Quality"], values: ["auto", "hq", "ll", "ull", "uhq"], visible: .Some({ (p: rip.enc.Params) -> bool => p.value_text("Codec") == "av1_nvenc" }) })
+    d.push(rip.enc.Param { id: "nvenc multipass", kind: .Opt, key: "nvenc multipass", path: "Main", text: "Multi-Pass", switch: "-multipass", help_switch: "-multipass", options: ["Off", "Quarter Resolution", "Full Resolution"], values: ["disabled", "qres", "fullres"] })
+    d.push(rip.enc.Param { id: "nvenc lookahead", kind: .Num, key: "nvenc lookahead", path: "Main", text: "Look Ahead (frames)", switch: "-rc-lookahead", help_switch: "-rc-lookahead", min: 0.0, max: 32.0 })
+    d.push(rip.enc.Param { id: "nvenc spatial", key: "nvenc spatial", path: "Main", text: "More bits for flat areas (Spatial AQ)", switch: "-spatial-aq", help_switch: "-spatial-aq", int_value: true })
+    d.push(rip.enc.Param { id: "nvenc temporal", key: "nvenc temporal", path: "Main", text: "More bits for still areas (Temporal AQ)", switch: "-temporal-aq", help_switch: "-temporal-aq", int_value: true })
+    d.push(rip.enc.Param { id: "nvenc hevc level", kind: .Opt, key: "nvenc hevc level", path: "Advanced", text: "Level", switch: "-level", help_switch: "-level", options: ["Auto", "4.0", "4.1", "5.0", "5.1", "5.2", "6.0", "6.1", "6.2"], visible: .Some({ (p: rip.enc.Params) -> bool => p.value_text("Codec") == "hevc_nvenc" }) })
+}
+
 fn defs_0(mut d: Vec<rip.enc.Param>) {
     d.push(rip.enc.Param { id: "Decoder", kind: .Opt, key: "Decoder", path: "Main", text: "Decoder", options: ["AviSynth/VapourSynth", "Software", "Intel", "DXVA2", "Nvidia"], values: ["-", "sw", "qsv", "dxva2", "cuda"] })
     d.push(rip.enc.Param { id: "PipingToolAVS", kind: .Opt, key: "PipingToolAVS", path: "Main", text: "Pipe", options: ["Automatic", "avs2pipemod", "ffmpeg"], visible: .Some({ (p: rip.enc.Params) -> bool => (!p.ctx.vapoursynth && (p.sel("Decoder") == 0)) }) })

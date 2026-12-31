@@ -55,6 +55,8 @@ pub fn import_line(mut p: Params, id: str, line: str) -> Vec<str> {
 fn choose_mode(mut p: Params, id: str, sw: str) {
     match id {
         "x264" | "x265" => match sw { "--crf" => p.set_sel("Mode", 2), "--qp" => p.set_sel("Mode", 1), "--bitrate" => if quality_mode(p, id) { p.set_sel("Mode", 0) }, _ => {} }
+        "ffnvenc" => match sw { "-cq" => p.set_sel("Mode", 0), "-qp" => { p.set_sel("Mode", 0); p.set_sel("h264_nvenc_rc", 1) }, _ => {} }
+        "ffqsv" | "ffvaapi" | "ffamf" => if sw == "-global_quality" || sw == "-qp" || sw == "-qp_i" { p.set_sel("Mode", 0) }
         "vvenc" => match sw { "--QP" => p.set_sel("Mode", 1), "--TargetBitrate" => if quality_mode(p, id) { p.set_sel("Mode", 0) }, _ => {} }
         _ => if is_svt(id) { match sw { "--crf" | "--qp" => p.set_sel("RateControlMode", 0), "--tbr" => if quality_mode(p, id) { p.set_sel("RateControlMode", 1) }, _ => {} } }
     }
@@ -87,6 +89,8 @@ fn answers(d: Param, sw: str) -> bool { d.all_switches().contains(sw) || (d.kind
 
 fn apply(mut p: Params, id: str, sw: str, arg: str) -> bool {
     choose_mode(mut p, id, sw)
+    // Always written along with the quality, which says the same.
+    if (id == "ffvaapi" && sw == "-rc_mode") || (id == "ffamf" && sw == "-rc") { return true }
     if (id == "qsvenc" || id == "vceenc" || (id == "nvenc" && sw == "--cqp")) && rate_switch(mut p, id, sw, arg) { return true }
     // Several parameters can share a switch; the ones that apply to the current settings are meant.
     let only_visible = false

@@ -414,6 +414,7 @@ fn State.text(mut s: State, id: str, t: str) {
         "mux-switches" => s.p.muxer.switches = t.clone()
         "mux-command" => s.p.muxer.command = t.clone()
         "mux-ext" => s.p.muxer.command_ext = t.trim()
+        "tag-common" => { let (k, _, _, _) = rip.mux.TAGS[std.num.min(at, rip.mux.TAGS.len() - 1)]; rip.mux.set_tag(mut s.p.muxer, k, t) }
         "tag-key" => if at < s.p.muxer.tags.len() { s.p.muxer.tags[at].key = t.clone() }
         "tag-value" => if at < s.p.muxer.tags.len() { s.p.muxer.tags[at].value = t.clone() }
         "o-audio" => s.p.opts.preferred_audio = t.clone()
@@ -486,12 +487,26 @@ fn State.flip(mut s: State, id: str) {
     }
 }
 
+/// Changes the container, and the target's file type with it.
+fn State.use_muxer(mut s: State, name: str) {
+    s.p.muxer.name = name.clone()
+    let x = rip.source.target_ext(s.p, rip.source.params(s.p))
+    if !x.is_empty() && !s.p.target.is_empty() && rip.files.ext(s.p.target) != x { s.p.target = "${rip.files.stem(s.p.target)}.$x" }
+}
+
 fn State.choose(mut s: State, id: str, at: u64) needs { std.sys.Fs } {
     let (name, row) = split_id(id)
     match name {
         "encoder" => { let (k, _, _) = rip.enc.CATALOG[at]; if s.p.encoder != k { rip.source.use_encoder(mut s.p, k); s.group = ""; s.sync_bitrate() } }
         "saved-encoder" => if at < s.set.encoders.len() { s.p.encoder = s.set.encoders[at].encoder.clone(); s.p.values = s.set.encoders[at].values.clone(); let e = rip.source.params(s.p); rip.hdr.attach(s.p, mut e); rip.source.store_params(mut s.p, e); rip.source.fit_container(mut s.p, e); s.group = "" }
-        "muxer" => s.p.muxer.name = rip.mux.NAMES[at].clone()
+        "format" => s.use_muxer(rip.mux.pick(at, rip.enc.out_ext(rip.source.params(s.p), s.p.encoder, s.p.muxer.name), s.set.tools))
+        "writer" => { let l = rip.mux.writers(rip.mux.format_of(s.p.muxer.name)); if at < l.len() { s.use_muxer(l[at]) } }
+        "kind" => {
+            let (c, _, _) = rip.KINDS[std.num.min(row, rip.KINDS.len() - 1)]
+            let l = kind_filters(s, c)
+            s.p.use_filter(c, if at > 0 && at <= l.len() { .Some(l[at - 1].clone()) } else { .None })
+            s.stale = true
+        }
         "engine" => {
             let e = match at { 0 => rip.Engine.FFmpeg, 1 => rip.Engine.VapourSynth, _ => rip.Engine.AviSynth }
             if s.p.engine != e {

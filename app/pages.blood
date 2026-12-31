@@ -123,6 +123,9 @@ fn filters_page(mut v: ui.View<Msg>, l: Look, s: State) {
         let e = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(l.t.bg, l.bad, 0.12)), radius: 8.0, pad: ui.Insets.all(12.0) })
         v.col("err", ui.Box { gap: 4.0, style: e }) { mut v => ink(mut v, "t", "The filters don't work", strong(), l.bad); ink(mut v, "e", p.script_error, mono(), l.t.text) }
     }
+    card(mut v, l, "kinds", "") { mut v =>
+        for half in 0..2u64 { v.row("k$half", ui.Box { gap: 14.0 }) { mut v => for i in half * 3..half * 3 + 3 { let (_, t, _) = rip.KINDS[i]; over(mut v, l, "o$i", t, .Fill) { mut v => menu(mut v, l, s, "kind:$i", kind_name(s, i), .Fill) } } } }
+    }
     for i in 0..p.filters.len() {
         let f = p.filters[i]
         let st = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 10.0, pad: ui.Insets.xy(14.0, 10.0) })
@@ -309,14 +312,22 @@ fn subtitles_page(mut v: ui.View<Msg>, l: Look, s: State) {
 
 fn container_page(mut v: ui.View<Msg>, l: Look, s: State) {
     let m = s.p.muxer
-    v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v => heading(mut v, l, "Container", "The kind of file that holds video, audio and subtitles."); menu(mut v, l, s, "muxer", m.name, .Fixed { pt: 200.0 }) }
+    heading(mut v, l, "Format", "The kind of file that holds video, audio and subtitles.")
+    card(mut v, l, "format", "") { mut v =>
+        let (_, title, about) = rip.mux.FORMATS[rip.mux.format_of(m.name)]
+        row(mut v, l, "f", "File format") { mut v => menu(mut v, l, s, "format", title, .Fixed { pt: 200.0 }); dim(mut v, l, "a", about) }
+        if rip.mux.writers(rip.mux.format_of(m.name)).len() > 1 { row(mut v, l, "w", "Written with") { mut v => menu(mut v, l, s, "writer", rip.mux.tool(m.name), .Fixed { pt: 200.0 }) } }
+    }
     if m.name == "Command Line" { card(mut v, l, "own", "Command") { mut v => row(mut v, l, "c", "Command") { mut v => entry(mut v, l, s, "mux-command", "Command", m.command, .Fill, mono()) }; row(mut v, l, "e", "File type") { mut v => field(mut v, l, s, "mux-ext", "mkv", m.command_ext, .Fixed { pt: 90.0 }) } } }
     card(mut v, l, "about", "Information") { mut v =>
         for (id, label, val, hint) in [("mux-title", "Title", m.title.clone(), "Shown by players"), ("mux-video", "Name of the video track", m.video_title.clone(), "None"), ("mux-lang", "Language of the video", m.video_lang.clone(), "eng")] { row(mut v, l, "r$id", label) { mut v => field(mut v, l, s, id, hint, val, .Fill) } }
         row(mut v, l, "cover", "Cover picture") { mut v => field(mut v, l, s, "mux-cover", "None", m.cover, .Fill); go(mut v, l, "b", "Browse…", "browse", 3) }
     }
-    card(mut v, l, "tags", "Tags and Attachments") { mut v =>
-        for i in 0..m.tags.len() { v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "tag-key:$i", "Name", m.tags[i].key, .Fixed { pt: 200.0 }); field(mut v, l, s, "tag-value:$i", "Value", m.tags[i].value, .Fill); tool(mut v, l, "x", "Remove", .Close, .Do { what: "tag-del", at: i }) } }
+    card(mut v, l, "common", "Tags") { mut v =>
+        for i in 0..rip.mux.TAGS.len() { let (k, label, _, _) = rip.mux.TAGS[i]; row(mut v, l, "c$i", label) { mut v => field(mut v, l, s, "tag-common:$i", "None", rip.mux.tag(m, k), .Fill) } }
+    }
+    card(mut v, l, "tags", "More Tags and Attachments") { mut v =>
+        for i in 0..m.tags.len() { if rip.mux.is_common_tag(m.tags[i].key) && s.edit != "tag-key:$i" { continue }; v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "tag-key:$i", "Name", m.tags[i].key, .Fixed { pt: 200.0 }); field(mut v, l, s, "tag-value:$i", "Value", m.tags[i].value, .Fill); tool(mut v, l, "x", "Remove", .Close, .Do { what: "tag-del", at: i }) } }
         for i in 0..m.attachments.len() { v.row("at$i", ui.Box { gap: 8.0, align: .Center }) { mut v => txt(mut v, l, "t", rip.files.name(m.attachments[i])); v.space(); tool(mut v, l, "x", "Remove", .Close, .Do { what: "attachment-del", at: i }) } }
         v.row("b", ui.Box { gap: 8.0 }) { mut v => go(mut v, l, "t", "Add Tag", "tag-add", 0); go(mut v, l, "a", "Add Attachment…", "browse", 4) }
     }
