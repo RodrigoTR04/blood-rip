@@ -28,7 +28,9 @@ git tag v0.1.0 && packaging/release-appimage.sh
 git push origin v0.1.0 && gh release create v0.1.0 dist/blood-rip-0.1.0-x86_64.AppImage*
 ```
 
-The AppImage is the window and the command line in one file. It uses the encoders and tools of the system it runs on.
+The AppImage is the window and the command line in one file. The system it runs on has to provide ffmpeg, the
+encoders and tools, a Vulkan driver, Wayland and XCB client libraries, xkbcommon, Fontconfig, FreeType, HarfBuzz, and
+a glibc at least as new as the script says at the end.
 
 ## Use
 
@@ -61,7 +63,7 @@ Events run a command when something happens; scripts are files in `~/.config/blo
 the Scripts menu. Both can use any language. They get the project in `$BLOOD_RIP_PROJECT` and the program in
 `$BLOOD_RIP`. Scripts, and the events *After Source Opened*, *Before Job Adding*, *Before Job Processed* and
 *Before Processing*, can change the project with its commands. Later events can only read it, and
-*After Jobs Processed* has no project:
+*After Jobs Processed* and *Application Exit* have no saved project:
 
 ```sh
 "$BLOOD_RIP" do "$BLOOD_RIP_PROJECT" get source_height

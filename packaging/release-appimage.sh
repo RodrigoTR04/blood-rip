@@ -11,6 +11,7 @@
 # APPIMAGETOOL and APPIMAGE_RUNTIME use local files instead of the pinned
 # downloads, which are kept in the cache directory.
 set -eu
+unset CDPATH
 
 tool_version=1.9.1
 runtime_version=20251108
@@ -32,7 +33,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$output" ] || die "--output needs a directory"
 
-for command in git tar blood clang curl unzip sha256sum objdump readelf timeout; do
+for command in git tar blood clang curl unzip sha256sum realpath objdump readelf timeout; do
 	command -v "$command" >/dev/null 2>&1 || die "$command is not installed"
 done
 
@@ -42,8 +43,11 @@ arch=$(uname -m)
 tool_sum=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 runtime_sum=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
-mkdir -p "$output"
-output=$(cd "$output" && pwd)
+mkdir -p -- "$output"
+output=$(cd -- "$output" && pwd)
+# The build changes the folder, so relative names have to be resolved here.
+if [ -n "${APPIMAGETOOL:-}" ]; then APPIMAGETOOL=$(realpath -- "$APPIMAGETOOL"); fi
+if [ -n "${APPIMAGE_RUNTIME:-}" ]; then APPIMAGE_RUNTIME=$(realpath -- "$APPIMAGE_RUNTIME"); fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 git rev-parse --verify -q HEAD >/dev/null || die "$root is not a git checkout"
@@ -54,6 +58,9 @@ commit=$(git rev-parse --short "$head")
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/blood-rip-release.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
+# The compiler and the unpacked AppImages leave files behind, too.
+mkdir "$work/tmp"
+export TMPDIR="$work/tmp"
 source="$work/source"
 mkdir "$source"
 git archive -o "$work/source.tar" "$head"
@@ -73,11 +80,11 @@ step "Building $name"
 # fetch FILE SUM URL: a pinned download, checked every time it is used.
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/blood-rip-release"
 fetch() {
-	if ! echo "$2  $cache/$1" | sha256sum -c --status 2>/dev/null; then
+	if ! printf '%s  %s\n' "$2" "$cache/$1" | sha256sum -c --status 2>/dev/null; then
 		step "Downloading $1"
 		mkdir -p "$cache"
-		curl -fsSL --proto '=https' --retry 3 -o "$work/download" "$3"
-		echo "$2  $work/download" | sha256sum -c --status || die "$1 does not match its checksum"
+		curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$work/download" "$3"
+		printf '%s  %s\n' "$2" "$work/download" | sha256sum -c --status || die "$1 does not match its checksum"
 		mv "$work/download" "$cache/$1"
 	fi
 }
@@ -112,7 +119,7 @@ fi
 step "Compiling"
 # The program looks for wgpu-native in the AppImage, not in this temporary copy.
 WGPU_RPATH='$ORIGIN/../lib' blood build app.main -o "$work/blood-rip"
-readelf -d "$work/blood-rip" | grep -q 'RUNPATH.*\[$ORIGIN/../lib' || die "the program does not look for its library in the AppImage"
+readelf -d "$work/blood-rip" | grep -q 'RUNPATH.*\[$ORIGIN/../lib[]:]' || die "the program does not look for its library in the AppImage"
 
 step "Packaging"
 app="$work/AppDir"
@@ -125,8 +132,10 @@ install -Dm644 .deps/blood/LICENSE "$app/usr/share/licenses/blood-rip/LICENSE.bl
 install -Dm644 packaging/LICENSE.wgpu-native "$app/usr/share/licenses/blood-rip/LICENSE.wgpu-native"
 cp packaging/blood-rip.desktop packaging/blood-rip.svg "$app/"
 ln -s usr/bin/blood-rip "$app/AppRun"
+# Without -no-xattrs the security labels of this machine end up in the file.
 # The tools are AppImages themselves. Unpacking them works without FUSE.
 APPIMAGE_EXTRACT_AND_RUN=1 ARCH=$arch VERSION=$version "$APPIMAGETOOL" --no-appstream \
+	--mksquashfs-opt -no-xattrs \
 	--runtime-file "$APPIMAGE_RUNTIME" "$app" "$work/$name" >"$work/log" 2>&1 || { cat "$work/log" >&2; die "appimagetool failed"; }
 
 step "Trying it out"
@@ -136,6 +145,7 @@ mv "$source" "$work/unused"
 said=$(cd / && APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 "$work/$name" --version) || die "the AppImage does not run"
 [ "$said" = "blood-rip $version" ] || die "the AppImage says \"$said\" instead of \"blood-rip $version\""
 glibc=$(objdump -T "$app/usr/bin/blood-rip" "$app/usr/lib/libwgpu_native.so" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+[ -n "$glibc" ] || die "could not tell which glibc the program needs"
 
 (cd "$work" && sha256sum "$name" >"$name.sha256")
 mv "$work/$name" "$work/$name.sha256" "$output/"

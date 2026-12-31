@@ -142,7 +142,7 @@ fn State.launch_as(mut s: State, kind: str, name: str, t: rip.cli.Task) needs { 
 /// Runs a shell command that outlives the window if need be.
 fn spawn(line: str) -> bool needs { std.sys.Process } {
     let c = std.sys.command("bash")
-    c.args = ["-c", line.clone()]
+    c.args = ["-c", "${rip.runner.environment("", "")}$line"]
     let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) catch { std.sys.IoError { .. } => return false }
     match move std.sys.IoChild.detach(move child) {
         .Ok(_) => true

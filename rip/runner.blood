@@ -112,11 +112,20 @@ pub fn clear_status(c: Ctx) needs { std.sys.Fs } {
 pub fn wanted(dir: str) -> str needs { std.sys.Fs } { (rip.store.read_text("$dir/control") ?? "").trim() }
 pub fn ask(dir: str, what: str) needs { std.sys.Fs } { let _: Option<()> = try rip.store.save_text("$dir/control", what) }
 
+/// The variables a command gets. In an AppImage our own path vanishes with this process, so commands get
+/// the AppImage's. Its variables are meant for this program only; others would take them for their own.
+pub fn environment(project: str, me: str) -> str {
+    let s = ""
+    if !me.is_empty() { s.push("export BLOOD_RIP=${rip.enc.esc(me)}\nif [ -n \"$$APPDIR\" ] && [ -n \"$$APPIMAGE\" ]; then case $$BLOOD_RIP in \"$$APPDIR\"/*) BLOOD_RIP=$$APPIMAGE ;; esac; fi\n") }
+    if !project.is_empty() { s.push("export BLOOD_RIP_PROJECT=${rip.enc.esc(project)}\n") }
+    "${s}unset APPDIR APPIMAGE ARGV0 OWD\n"
+}
+
 /// Runs one command to the end and returns what it printed.
 pub fn run(c: Ctx, step: Step) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { StepError } {
     let cmd = std.sys.command("nice")
     // `pipefail` makes a failing decoder fail the step; otherwise a cut-off encode would look finished.
-    cmd.args = ["-n", "${c.nice}", c.bash.clone(), "-c", "${if c.project.is_empty() { "" } else { "export BLOOD_RIP_PROJECT=${rip.enc.esc(c.project)} BLOOD_RIP=${rip.enc.esc(c.me)}\n" }}${if step.stops_early { "" } else { "set -o pipefail\n" }}${step.command}"]
+    cmd.args = ["-n", "${c.nice}", c.bash.clone(), "-c", "${environment(c.project, c.me)}${if step.stops_early { "" } else { "set -o pipefail\n" }}${step.command}"]
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
     let started = now_ms()
     let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => fail StepError.Failed { title: step.title.clone(), why: "Could not start ${c.bash}." } }

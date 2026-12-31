@@ -73,3 +73,14 @@ test "scripts name odd files correctly" {
     std.test.assert_eq("plain", rip.script.py_text("/a b.mkv"), "r\"/a b.mkv\"")
     std.test.assert_eq("avisynth", rip.script.avs_text("/a%b"), "\"/a\" + Chr(37) + \"b\"")
 }
+
+test "commands get this program's lasting path and no AppImage variables" {
+    provide { std.sys.Host } {
+        for (appdir, want) in [("/tmp/.mount a", "/home/u/b c.AppImage"), ("/tmp/.mount_other", "/tmp/.mount a/usr/bin/blood-rip"), ("", "/tmp/.mount a/usr/bin/blood-rip")] {
+            let c = std.sys.command("bash")
+            c.args = ["-c", "APPDIR='$appdir' APPIMAGE='/home/u/b c.AppImage'\n${rip.runner.environment("/p q.brip", "/tmp/.mount a/usr/bin/blood-rip")}printf %s \"$$BLOOD_RIP|$$BLOOD_RIP_PROJECT|$$APPDIR$$APPIMAGE\""]
+            let r: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+            std.test.assert_eq(appdir, match r { .Some(o) => o.stdout.clone(), .None => "" }, "$want|/p q.brip|")
+        }
+    }
+}
