@@ -124,3 +124,13 @@ test "an AppImage starts itself, not its mounted files" {
     std.test.assert_eq("other", rip.store.program("/usr/bin/blood-rip", "/tmp/.mount_a", "/home/u/other.AppImage"), "/usr/bin/blood-rip")
     std.test.assert_eq("none", rip.store.program("/usr/bin/blood-rip", "", ""), "/usr/bin/blood-rip")
 }
+test "copied audio is cut where the video is" {
+    let t = rip.Track { file: "/v/a.mkv", stream: 1 }
+    let (command, list) = rip.job.cut_copy_command(t, [rip.Range { start: 48, end: 95 }, rip.Range { start: 240, end: 287 }], 24.0, "ffmpeg", "/t/l", "/t/o.ac3")
+    // The cuts have to stand after the input; before it they start at a key frame of the video.
+    assert command.contains("-i /v/a.mkv -map 0:a:1 -ss 2.000000 -to 4.000000 -c:a copy /t/l.0.mka -map 0:a:1 -ss 10.000000 -to 12.000000 -c:a copy /t/l.1.mka && ")
+    assert list == "ffconcat version 1.0\nfile '/t/l.0.mka'\nduration 2.000000\nfile '/t/l.1.mka'\nduration 2.000000\n"
+    t.delay = 5000
+    let (late, _) = rip.job.cut_copy_command(t, [rip.Range { start: 48, end: 95 }, rip.Range { start: 240, end: 287 }], 24.0, "ffmpeg", "/t/l", "/t/o.ac3")
+    assert !late.contains("l.0.mka") && late.contains("-ss 5.000000 -to 7.000000")
+}

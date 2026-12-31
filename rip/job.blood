@@ -61,16 +61,27 @@ fn cut_audio_command(t: rip.Track, ranges: Vec<rip.Range>, fps: f64, ffmpeg: str
     "${rip.enc.esc(ffmpeg)} -y -hide_banner -i ${rip.enc.esc(t.file)} -filter_complex ${rip.enc.quote("$input$delay$split$parts;${names}concat=n=${ranges.len()}:v=0:a=1[a]")} -map \"[a]\" -c:a flac ${rip.enc.esc(out)}"
 }
 
-/// Copies the kept parts without encoding; cuts fall on the nearest audio packets.
-fn cut_list(t: rip.Track, ranges: Vec<rip.Range>, fps: f64) -> str {
-    let s = "ffconcat version 1.0\n"
+/// Copies the kept parts without encoding: a command that writes each to a file of its own and joins them,
+/// and the list it joins them by. Cuts fall on the nearest audio packets.
+///
+/// The cuts are options of the outputs. Before the input, or as `inpoint` in a list, they would start at the
+/// video's key frame before the cut, seconds too early.
+fn cut_copy_command(t: rip.Track, ranges: Vec<rip.Range>, fps: f64, ffmpeg: str, list: str, out: str) -> (str, str) {
+    let text = "ffconcat version 1.0\n"
+    let parts = ""
     let shift = t.delay.to_f64() / 1000.0
-    for r in ranges {
-        let a = std.num.max(r.start.to_f64() / fps - shift, 0.0)
-        let b = std.num.max((r.end + 1).to_f64() / fps - shift, 0.0)
-        s.push("file '${t.file.replace("'", "'\\''")}'\ninpoint ${rip.enc.fixed(a, 6)}\noutpoint ${rip.enc.fixed(b, 6)}\n")
+    for i in 0..ranges.len() {
+        let a = std.num.max(ranges[i].start.to_f64() / fps - shift, 0.0)
+        let b = std.num.max((ranges[i].end + 1).to_f64() / fps - shift, 0.0)
+        // A delayed track has nothing yet in a part that ends before it begins.
+        if b <= a { continue }
+        let f = "$list.$i.mka"
+        parts.push(" -map 0:a:${if t.stream >= 0 { t.stream } else { 0 }} -ss ${rip.enc.fixed(a, 6)} -to ${rip.enc.fixed(b, 6)} -c:a copy ${rip.enc.esc(f)}")
+        // With its exact length given, a part's last packet doesn't push the later parts back.
+        text.push("file '${f.replace("'", "'\\''")}'\nduration ${rip.enc.fixed(b - a, 6)}\n")
     }
-    s
+    let ff = "${rip.enc.esc(ffmpeg)} -y -hide_banner"
+    ("$ff -i ${rip.enc.esc(t.file)}$parts && $ff -f concat -safe 0 -i ${rip.enc.esc(list)} -map 0:a:0 -c:a copy ${rip.enc.esc(out)}", text)
 }
 
 /// Produces track `i` and returns its new file, or empty when it is muxed as it is.
@@ -91,8 +102,9 @@ fn audio_step(c: rip.runner.Ctx, p: rip.Project, s: rip.store.Settings, env: rip
         }
         if !cut { return "" }
         let list = p.temp("_audio${i + 1}.ffconcat")
-        rip.store.save_text(list, cut_list(t, p.ranges, p.video().fps())) catch { std.sys.IoError { .. } => fail failed("Audio ${i + 1}", "Could not write to ${p.temp_dir}.") }
-        let _ = rip.runner.run(c, rip.runner.Step { title: "Cut audio track ${i + 1}", command: "${rip.enc.esc(ff)} -y -hide_banner -f concat -safe 0 -i ${rip.enc.esc(list)} -map 0:a:${if t.stream >= 0 { t.stream } else { 0 }} -c:a copy ${rip.enc.esc(out)}", slot, seconds: secs })?
+        let (command, text) = cut_copy_command(t, p.ranges, p.video().fps(), ff, list, out)
+        rip.store.save_text(list, text) catch { std.sys.IoError { .. } => fail failed("Audio ${i + 1}", "Could not write to ${p.temp_dir}.") }
+        let _ = rip.runner.run(c, rip.runner.Step { title: "Cut audio track ${i + 1}", command, slot, seconds: secs })?
         return out
     }
     if cut {
