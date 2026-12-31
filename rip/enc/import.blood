@@ -55,11 +55,18 @@ pub fn import_line(mut p: Params, id: str, line: str) -> Vec<str> {
 fn choose_mode(mut p: Params, id: str, sw: str) {
     match id {
         "x264" | "x265" => match sw { "--crf" => p.set_sel("Mode", 2), "--qp" => p.set_sel("Mode", 1), "--bitrate" => if quality_mode(p, id) { p.set_sel("Mode", 0) }, _ => {} }
-        "ffnvenc" => match sw { "-cq" => p.set_sel("Mode", 0), "-qp" => { p.set_sel("Mode", 0); p.set_sel("h264_nvenc_rc", 1) }, _ => {} }
+        "ffnvenc" => match sw { "-cq" => { p.set_sel("Mode", 0); if p.option_text("h264_nvenc_rc") == "Constqp" { p.set_sel("h264_nvenc_rc", 0) } }, "-qp" => { p.set_sel("Mode", 0); p.set_sel("h264_nvenc_rc", 1) }, _ => {} }
         "ffqsv" | "ffvaapi" | "ffamf" => if sw == "-global_quality" || sw == "-qp" || sw == "-qp_i" { p.set_sel("Mode", 0) }
         "vvenc" => match sw { "--QP" => p.set_sel("Mode", 1), "--TargetBitrate" => if quality_mode(p, id) { p.set_sel("Mode", 0) }, _ => {} }
         _ => if is_svt(id) { match sw { "--crf" | "--qp" => p.set_sel("RateControlMode", 0), "--tbr" => if quality_mode(p, id) { p.set_sel("RateControlMode", 1) }, _ => {} } }
     }
+}
+
+/// Makes an encoder aim at the project's bitrate, for commands that name one. The rest have to be set by hand.
+pub fn use_bitrate(mut p: Params, id: str) {
+    if !quality_mode(p, id) { return }
+    let (param, v) = match id { "x264" | "x265" | "vvenc" => ("Mode", 0i64), "ffmpeg" => ("Mode", 1i64), _ => if is_gpu(id) { ("Mode", 1i64) } else if is_svt(id) { ("RateControlMode", 1i64) } else { ("", 0i64) } }
+    if !param.is_empty() && p.has(param) { p.set_sel(param, v); change(mut p, id, param) }
 }
 
 /// The Intel and AMD encoders name the rate mode in the switch itself: `--cqp 20:22:24`, `--vbr 5000`.
@@ -90,7 +97,8 @@ fn answers(d: Param, sw: str) -> bool { d.all_switches().contains(sw) || (d.kind
 fn apply(mut p: Params, id: str, sw: str, arg: str) -> bool {
     choose_mode(mut p, id, sw)
     // Always written along with the quality, which says the same.
-    if (id == "ffvaapi" && sw == "-rc_mode") || (id == "ffamf" && sw == "-rc") { return true }
+    if ((id == "ffvaapi" && sw == "-rc_mode") || (id == "ffamf" && sw == "-rc")) && std.text.ascii_lower_str(arg) == "cqp" { return true }
+    if (id == "ffvaapi" || id == "ffamf") && p.value_text("Codec").starts_with("av1") && (sw == "-global_quality" || sw.starts_with("-qp_")) && is_int(arg) { p.set_num("Quality", std.num.clamp(to_int(arg).to_f64() / 5.0, 1.0, 51.0)); return true }
     if (id == "qsvenc" || id == "vceenc" || (id == "nvenc" && sw == "--cqp")) && rate_switch(mut p, id, sw, arg) { return true }
     // Several parameters can share a switch; the ones that apply to the current settings are meant.
     let only_visible = false

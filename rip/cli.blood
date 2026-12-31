@@ -127,7 +127,7 @@ fn make(a: Args, dir: str, s: rip.store.Settings) -> Result<rip.Project, str> ne
                 let bad = rip.source.import(mut p, v)
                 if !bad.is_empty() { return .Err("${rip.enc.title(p.encoder)} has no ${std.text.join(bad, ", ")}.") }
             }
-            "--bitrate" | "--size" => { let set = s.clone(); if rip.commands.run(mut p, mut set, if k == "--size" { "set-size" } else { "set-bitrate" }, [v.clone()]) is .Some(why) { return .Err(why.clone()) } }
+            "--bitrate" | "--size" => { let e = rip.source.params(p); rip.enc.use_bitrate(mut e, p.encoder); rip.source.store_params(mut p, e); let set = s.clone(); if rip.commands.run(mut p, mut set, if k == "--size" { "set-size" } else { "set-bitrate" }, [v.clone()]) is .Some(why) { return .Err(why.clone()) } }
             "--crop" => { let c = nums(v, ","); if c.len() != 4 { return .Err("--crop needs four numbers.") }; rip.source.apply_crop(mut p, rip.Crop { left: c[0], top: c[1], right: c[2], bottom: c[3] }) }
             "--resize" => { let c = nums(v, "x"); if c.len() != 2 { return .Err("--resize needs WxH.") }; rip.source.turn_on(mut p, "Resize"); p.width = c[0]; p.height = c[1] }
             "--cut" => for part in v.split(",") { let c = nums(part, "-"); if c.len() != 2 || c[1] < c[0] { return .Err("--cut needs ranges such as 100-200.") }; p.ranges.push(rip.Range { start: c[0], end: c[1] }) }

@@ -116,7 +116,10 @@ pub fn Tools.scan(mut t: Tools, extra: str) needs { std.sys.Fs, std.sys.Env } {
         // ffmpeg loads this library itself, so only its presence matters.
         if name == "Quick Sync" || name == "VAAPI" { hit = card(files.split(" ")) }
         else if name == "NVENC" || name == "AMF" { for d in LIB_DIRS { let p = rip.files.join(d, files); if hit.is_empty() && rip.files.exists(p) { hit = p } } }
+        // None of these is a program, so `PATH` has nothing to say about them.
+        let program = !rip.files.is_one(["NVENC", "Quick Sync", "VAAPI", "AMF"], name)
         for d in dirs {
+            if !program { break }
             for f in files.split(" ") {
                 let p = rip.files.join(d, f)
                 if hit.is_empty() && !d.is_empty() && rip.files.runnable(p) { hit = p }

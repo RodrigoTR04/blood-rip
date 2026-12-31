@@ -246,3 +246,40 @@ test "a preset remembers a smaller picture" {
     rip.source.use_template(mut o.p, rip.store.as_template(film().p))
     assert o.p.width == 640 && o.p.height == 360 && !o.p.filter_on("Resize")
 }
+test "a preset doesn't silence the tracks it should encode" {
+    let s = film()
+    s.p.tracks.push(rip.Track { file: "/v/in.mkv", stream: 1, profile: "Opus", channels: 2 })
+    s.p.tracks[0].profile = "None"
+    let t = rip.store.as_template(s.p)
+    assert t.opts.audio_profile == "Opus"
+    let o = film()
+    o.p.tracks[0].profile = "Copy"
+    o.p.tracks.push(rip.Track { file: "/v/in.mkv", stream: 1, profile: "None", channels: 2 })
+    rip.source.use_template(mut o.p, t)
+    assert o.p.tracks[0].profile == "Opus" && o.p.tracks[1].profile == "None"
+    s.p.tracks[1].profile = "None"
+    assert rip.store.as_template(s.p).opts.audio_profile == "None"
+    // A preset without sound can be undone by one with sound.
+    o.p.tracks[0].profile = "None"
+    rip.source.use_template(mut o.p, t)
+    assert o.p.tracks[0].profile == "Opus"
+}
+test "a preset resizes without a resize filter" {
+    let s = film()
+    let t = rip.store.as_template(s.p)
+    t.opts.auto_resize_pixels = 57600
+    t.filters.retain { f => f.category != "Resize" }
+    rip.source.use_template(mut s.p, t)
+    assert s.p.filter_on("Resize") && s.p.width == 320
+}
+test "rotated pictures keep their shape in every engine" {
+    for e in [rip.Engine.FFmpeg, rip.Engine.VapourSynth, rip.Engine.AviSynth] {
+        let s = film()
+        s.p.engine = e
+        s.p.filters = rip.script.defaults(e)
+        for f in rip.script.profiles(e) { if f.name == "Left" || f.name == "90 Degrees" { s.p.use_filter("Rotation", .Some(f.clone())) } }
+        assert s.p.turned() && s.p.width == 360 && s.p.height == 640
+        rip.source.apply_crop(mut s.p, rip.Crop { top: 20, bottom: 20 })
+        assert s.p.width == 320 && s.p.height == 640 && !rip.calc.needs_ar_flag(s.p)
+    }
+}

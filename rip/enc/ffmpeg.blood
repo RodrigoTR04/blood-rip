@@ -3,7 +3,7 @@
 namespace rip.enc.ffmpeg
 
 pub fn defs() -> Vec<rip.enc.Param> {
-    let d: Vec<rip.enc.Param> = Vec.with_capacity(26)
+    let d: Vec<rip.enc.Param> = Vec.with_capacity(25)
     defs_0(mut d)
     d
 }
@@ -13,7 +13,7 @@ pub fn defs() -> Vec<rip.enc.Param> {
 pub fn gpu_defs(api: str) -> Vec<rip.enc.Param> {
     let main: Vec<str> = ["Codec", "Mode", "Quality"]
     if api == "nvenc" { main.push("h264_nvenc preset") }
-    let more: Vec<str> = match api { "nvenc" => ["h264_nvenc profile", "h264_nvenc level", "h264_nvenc_rc"], "qsv" => ["h264_qsv Lookahead", "h264_qsv VCM"], _ => [] }
+    let more: Vec<str> = match api { "nvenc" => ["h264_nvenc profile", "h264_nvenc level", "h264_nvenc_rc"], "qsv" => ["h264_qsv Lookahead"], _ => [] }
     for x in ["Custom", "Decoder", "PipingToolAVS", "PipingToolVS"] { more.push(x.clone()) }
     let all = defs()
     let d: Vec<rip.enc.Param> = Vec.with_capacity(20)
@@ -24,11 +24,15 @@ pub fn gpu_defs(api: str) -> Vec<rip.enc.Param> {
         match d[i].id.clone() {
             "Codec" => { d[i].options = ["H.265", "H.264", "AV1"]; d[i].values = ["hevc_$api", "h264_$api", "av1_$api"] }
             // None of them writes a statistics file, so a second pass would only repeat the first.
-            "Mode" => d[i].options = ["Constant Quality", "Average Bitrate"]
+            "Mode" => {
+                d[i].options = ["Constant Quality", "Average Bitrate"]
+                if api == "nvenc" { d[i].changed = .Some({ (mut p: rip.enc.Params) -> () => let rc = p.option_text("h264_nvenc_rc"); if (p.sel("Mode") == 1 && rc == "Constqp") || (p.sel("Mode") == 0 && rc == "CBR") { p.set_sel("h264_nvenc_rc", 0) } }) }
+            }
+            // A fixed quantizer is a quality, and a constant bitrate needs a bitrate.
+            "h264_nvenc_rc" => d[i].changed = .Some({ (mut p: rip.enc.Params) -> () => match p.option_text("h264_nvenc_rc") { "Constqp" => p.set_sel("Mode", 0), "CBR" => p.set_sel("Mode", 1), _ => {} } })
             // Without a quality, ffmpeg encodes everything with 2 Mbit/s.
-            "Quality" => { d[i].init = 24.0; d[i].min = 1.0; d[i].max = 51.0; d[i].step = 1.0; d[i].switches = match api { "nvenc" => ["-cq", "-qp"], "qsv" => ["-global_quality"], "vaapi" => ["-qp"], _ => ["-qp_i", "-qp_p", "-qp_b"] } }
+            "Quality" => { d[i].init = 24.0; d[i].min = 1.0; d[i].max = 51.0; d[i].step = 1.0; d[i].switches = match api { "nvenc" => ["-cq", "-qp"], "qsv" => ["-global_quality"], "vaapi" => ["-qp", "-global_quality", "-rc_mode"], _ => ["-qp_i", "-qp_p", "-qp_b", "-rc"] } }
             "h264_qsv Lookahead" => { d[i].switch = "-look_ahead"; d[i].no_switch = ""; d[i].help_switch = "-look_ahead"; d[i].int_value = true }
-            "h264_qsv VCM" => { d[i].switch = "-vcm"; d[i].no_switch = ""; d[i].help_switch = "-vcm"; d[i].int_value = true }
             "h264_nvenc preset" => { d[i].options = ["Automatic", "Fastest", "Faster", "Fast", "Medium", "Slow", "Slower", "Slowest"]; d[i].values = ["default", "p1", "p2", "p3", "p4", "p5", "p6", "p7"] }
             "Custom" => d[i].text = "More switches"
             _ => {}
@@ -75,8 +79,7 @@ fn defs_0(mut d: Vec<rip.enc.Param>) {
     d.push(rip.enc.Param { id: "-frame-parallel", kind: .Num, key: "-frame-parallel", path: "Main", text: "Frame Parallel", switch: "-frame-parallel", help_switch: "-frame-parallel", init: 1.0, def: -1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "libvpx-vp9") }) })
     d.push(rip.enc.Param { id: "-auto-alt-ref", kind: .Num, key: "-auto-alt-ref", path: "Main", text: "Auto Alt Ref", switch: "-auto-alt-ref", help_switch: "-auto-alt-ref", init: 1.0, def: -1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "libvpx-vp9") }) })
     d.push(rip.enc.Param { id: "-lag-in-frames", kind: .Num, key: "-lag-in-frames", path: "Main", text: "Lag In Frames", switch: "-lag-in-frames", help_switch: "-lag-in-frames", init: 25.0, def: -1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "libvpx-vp9") }) })
-    d.push(rip.enc.Param { id: "h264_qsv Lookahead", key: "h264_qsv Lookahead", path: "Main", text: "Lookahead", switch: "-look_ahead 1", no_switch: "-look_ahead 0", help_switch: "-look_ahead 1", def: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "h264_qsv") }) })
-    d.push(rip.enc.Param { id: "h264_qsv VCM", key: "h264_qsv VCM", path: "Main", text: "VCM", switch: "-vcm 1", no_switch: "-vcm 0", help_switch: "-vcm 1", def: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "h264_qsv") }) })
+    d.push(rip.enc.Param { id: "h264_qsv Lookahead", key: "h264_qsv Lookahead", path: "Main", text: "Lookahead", switch: "-look_ahead 1", no_switch: "-look_ahead 0", help_switch: "-look_ahead 1", visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "h264_qsv") }) })
     d.push(rip.enc.Param { id: "Custom", kind: .Str, key: "Custom", path: "Main", text: "Custom", always_on: true, quotes: .Never })
 }
 

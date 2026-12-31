@@ -460,7 +460,7 @@ fn State.text(mut s: State, id: str, t: str) {
 fn State.flip(mut s: State, id: str) {
     let (name, at) = split_id(id)
     match name {
-        "filter" => if at < s.p.filters.len() { let a = s.p.filters[at].active; s.p.filters[at].active = !a; if s.p.filters[at].category == "Crop" && !s.p.filter_on("Resize") { let (w, h) = s.p.cropped(); s.p.width = w; s.p.height = h }; s.stale = true }
+        "filter" => if at < s.p.filters.len() { let a = s.p.filters[at].active; s.p.filters[at].active = !a; if s.p.filters[at].category == "Crop" && !s.p.filter_on("Resize") { let (w, h) = s.p.unscaled(); s.p.width = w; s.p.height = h }; s.stale = true }
         "track-default" => for i in 0..s.p.tracks.len() { let d = s.p.tracks[i].default; s.p.tracks[i].default = i == at && !d }
         "track-forced" => if at < s.p.tracks.len() { let f = s.p.tracks[at].forced; s.p.tracks[at].forced = !f }
         "track-commentary" => if at < s.p.tracks.len() { let f = s.p.tracks[at].commentary; s.p.tracks[at].commentary = !f }
@@ -671,7 +671,7 @@ fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Proce
         "auto-crop" => s.launch("crop", rip.cli.Task { project: s.p.clone() })
         "smart-crop" => s.command_line(["smart-crop"])
         "no-crop" => { rip.source.apply_crop(mut s.p, rip.Crop {}); s.stale = true }
-        "no-resize" => { if s.p.find_filter("Resize") is .Some(i) { s.p.filters[i].active = false }; let (w, h) = s.p.cropped(); s.p.width = w; s.p.height = h; s.stale = true }
+        "no-resize" => { if s.p.find_filter("Resize") is .Some(i) { s.p.filters[i].active = false }; let (w, h) = s.p.unscaled(); s.p.width = w; s.p.height = h; s.stale = true }
         "fix-height" => { s.p.height = rip.calc.round_mod(s.p.width.to_f64() / rip.calc.target_dar(s.p), s.p.opts.output_mod); s.stale = true }
         "comp-check" => s.launch("check", rip.cli.Task { project: s.p.clone() })
         "mark" => { s.mark = s.frame.to_i64() }

@@ -327,7 +327,7 @@ fn container_page(mut v: ui.View<Msg>, l: Look, s: State) {
         for i in 0..rip.mux.TAGS.len() { let (k, label, _, _) = rip.mux.TAGS[i]; row(mut v, l, "c$i", label) { mut v => field(mut v, l, s, "tag-common:$i", "None", rip.mux.tag(m, k), .Fill) } }
     }
     card(mut v, l, "tags", "More Tags and Attachments") { mut v =>
-        for i in 0..m.tags.len() { if rip.mux.is_common_tag(m.tags[i].key) && s.edit != "tag-key:$i" { continue }; v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "tag-key:$i", "Name", m.tags[i].key, .Fixed { pt: 200.0 }); field(mut v, l, s, "tag-value:$i", "Value", m.tags[i].value, .Fill); tool(mut v, l, "x", "Remove", .Close, .Do { what: "tag-del", at: i }) } }
+        for i in 0..m.tags.len() { if rip.mux.is_common_tag(m.tags[i].key) && s.edit != "tag-key:$i" { let first = true; for k in 0..i { if m.tags[k].key == m.tags[i].key { first = false } }; if first { continue } }; v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "tag-key:$i", "Name", m.tags[i].key, .Fixed { pt: 200.0 }); field(mut v, l, s, "tag-value:$i", "Value", m.tags[i].value, .Fill); tool(mut v, l, "x", "Remove", .Close, .Do { what: "tag-del", at: i }) } }
         for i in 0..m.attachments.len() { v.row("at$i", ui.Box { gap: 8.0, align: .Center }) { mut v => txt(mut v, l, "t", rip.files.name(m.attachments[i])); v.space(); tool(mut v, l, "x", "Remove", .Close, .Do { what: "attachment-del", at: i }) } }
         v.row("b", ui.Box { gap: 8.0 }) { mut v => go(mut v, l, "t", "Add Tag", "tag-add", 0); go(mut v, l, "a", "Add Attachment…", "browse", 4) }
     }

@@ -74,7 +74,7 @@ pub fn params(p: rip.Project) -> rip.enc.Params {
 pub fn own_values(p: rip.Project) -> Vec<rip.Value> {
     if p.source.is_empty() { return p.values.clone() }
     let e = rip.enc.open(p.encoder)
-    rip.enc.take_colours(mut e, p.encoder, p.video())
+    if p.opts.import_vui { rip.enc.take_colours(mut e, p.encoder, p.video()) }
     rip.hdr.attach(p, mut e)
     let codec = if e.has("Codec") { e.defs[e.at("Codec")].key.clone() } else { "" }
     let given = e.saved()
@@ -109,20 +109,23 @@ pub fn use_template(mut p: rip.Project, t: rip.Project) {
     n.opts.custom_source_par = p.opts.custom_source_par.clone()
     n.opts.custom_source_dar = p.opts.custom_source_dar.clone()
     n.tracks = p.tracks.clone()
-    for i in 0..n.tracks.len() { if n.tracks[i].profile != "Command Line" { n.tracks[i].profile = n.opts.audio_profile.clone(); n.tracks[i].values = n.opts.audio_values.clone() } }
+    let some = false
+    for x in n.tracks { if x.profile != "None" { some = true } }
+    for i in 0..n.tracks.len() { if n.tracks[i].profile != "Command Line" && !(some && n.tracks[i].profile == "None") { n.tracks[i].profile = n.opts.audio_profile.clone(); n.tracks[i].values = n.opts.audio_values.clone() } }
     let m = p.muxer.clone()
     m.name = n.muxer.name.clone()
     m.switches = n.muxer.switches.clone()
     m.command = n.muxer.command.clone()
     m.command_ext = n.muxer.command_ext.clone()
+    for x in n.muxer.tags { if rip.mux.tag(m, x.key).is_empty() { m.tags.push(x.clone()) } }
     n.muxer = m
     for f in p.filters { if f.active && f.category == "Subtitle" { n.filters.push(f.clone()) } }
     let v = n.video()
     n.width = v.width
     n.height = v.height
     apply_crop(mut n, p.crop)
-    if n.opts.auto_resize_pixels > 0 { let (w, h) = rip.calc.fit_pixels(n, n.opts.auto_resize_pixels); n.width = w; n.height = h; turn_on(mut n, "Resize") }
-    else { let (w, h) = n.cropped(); n.width = if n.turned() { h } else { w }; n.height = if n.turned() { w } else { h } }
+    if n.opts.auto_resize_pixels > 0 { let (w, h) = rip.calc.fit_pixels(n, n.opts.auto_resize_pixels); n.width = w; n.height = h; need_resize(mut n) }
+    else { let (w, h) = n.unscaled(); n.width = w; n.height = h }
     let e = params(n)
     if n.opts.import_vui { rip.enc.take_colours(mut e, n.encoder, v) }
     rip.hdr.attach(n, mut e)
@@ -294,6 +297,11 @@ pub fn open(template: rip.Project, paths: Vec<str>, settings: rip.store.Settings
     p
 }
 
+/// Turns resizing on, also when its filter was removed.
+pub fn need_resize(mut p: rip.Project) {
+    if p.find_filter("Resize").is_none() { for f in rip.script.defaults(p.engine) { if f.category == "Resize" { p.filters.push(f.clone()) } } }
+    turn_on(mut p, "Resize")
+}
 pub fn turn_on(mut p: rip.Project, category: str) { if p.find_filter(category) is .Some(i) { p.filters[i].active = true } }
 
 /// Sets the crop and, unless the picture is resized, the output size.
@@ -303,7 +311,7 @@ pub fn apply_crop(mut p: rip.Project, c: rip.Crop) {
     else if c.any() {
         for f in rip.script.defaults(p.engine) { if f.category == "Crop" { p.set_filter("Crop", f.name, f.script) } }
     }
-    if !p.filter_on("Resize") { let (w, h) = p.cropped(); p.width = w; p.height = h }
+    if !p.filter_on("Resize") { let (w, h) = p.unscaled(); p.width = w; p.height = h }
 }
 
 /// Gives the target a name that is free and has the container's extension.

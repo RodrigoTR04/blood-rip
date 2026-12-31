@@ -62,7 +62,7 @@ fn upright_dar(p: rip.Project) -> f64 {
     let v = p.video()
     let (cw, ch) = p.cropped()
     if cw == 0 || ch == 0 || v.width == 0 { return 16.0 / 9.0 }
-    if parse_ratio(p.opts.custom_target_par) is .Some(r) { return r.value() * cw.to_f64() / ch.to_f64() }
+    if parse_ratio(p.opts.custom_target_par) is .Some(r) { return (if p.turned() { 1.0 / r.value() } else { r.value() }) * cw.to_f64() / ch.to_f64() }
     cw.to_f64() / v.width.to_f64() / (ch.to_f64() / v.height.to_f64()) * source_dar(p)
 }
 

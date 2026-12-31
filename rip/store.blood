@@ -129,7 +129,12 @@ pub fn remove_template(dir: str, name: str) needs { std.sys.Fs } fails { std.sys
 pub fn as_template(p: rip.Project) -> rip.Project {
     let t = p.clone()
     t.values = rip.source.own_values(p)
-    if !p.tracks.is_empty() && p.tracks[0].profile != "Command Line" { t.opts.audio_profile = p.tracks[0].profile.clone(); t.opts.audio_values = p.tracks[0].values.clone() }
+    // A track that is left out says nothing about the others, unless all are.
+    let heard: Option<u64> = .None
+    let silent = !p.tracks.is_empty()
+    for i in 0..p.tracks.len() { let x = p.tracks[i].profile; if x != "None" { silent = false; if heard.is_none() && x != "Command Line" { heard = .Some(i) } } }
+    if silent { t.opts.audio_profile = "None"; t.opts.audio_values = [] }
+    if heard is .Some(i) { t.opts.audio_profile = p.tracks[i].profile.clone(); t.opts.audio_values = p.tracks[i].values.clone() }
     if !p.source.is_empty() { t.opts.auto_resize_pixels = if p.filter_on("Resize") { p.width * p.height } else { 0 } }
     // These name one film's people and files.
     t.muxer.tags.retain { x => !rip.mux.is_common_tag(x.key) }

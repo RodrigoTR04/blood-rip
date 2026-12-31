@@ -41,7 +41,8 @@ pub fn smart_crop(mut p: rip.Project) {
     let (cw, ch) = p.cropped()
     if cw == 0 || ch == 0 || p.width == 0 || p.height == 0 || !p.filter_on("Resize") { return }
     // Pixels that aren't square change what width stands for what shape.
-    let want = p.width.to_f64() / p.height.to_f64() / rip.calc.source_par(p).value()
+    let shape = p.width.to_f64() / p.height.to_f64()
+    let want = (if p.turned() { 1.0 / shape } else { shape }) / rip.calc.source_par(p).value()
     let c = p.crop
     if cw.to_f64() / ch.to_f64() > want {
         let extra = cw - std.num.min(rip.calc.round_mod(ch.to_f64() * want, 2), cw)
@@ -82,7 +83,7 @@ pub fn run(mut p: rip.Project, mut s: rip.store.Settings, name: str, a: Vec<str>
             resize_on(mut p)
         }
         "set-image-pixels" => { let .Some(v) = n(a[0]) else { return .Some("${a[0]} is not a number.") }; let (w, h) = rip.calc.fit_pixels(p, std.num.max(v, 4096)); p.width = w; p.height = h; resize_on(mut p) }
-        "no-resize" => { enable(mut p, ["Resize"], false); let (w, h) = p.cropped(); p.width = w; p.height = h }
+        "no-resize" => { enable(mut p, ["Resize"], false); let (w, h) = p.unscaled(); p.width = w; p.height = h }
         "set-crop" => {
             let c: Vec<u64> = []
             for i in 0..4u64 { if n(a[i]) is .Some(v) { c.push(v) } }
