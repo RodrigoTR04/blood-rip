@@ -1,9 +1,9 @@
 /// The window's state and what each message does to it.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum Page { Main, Picture, Filters, Encoder, Audio, Container, Jobs, Settings, Tools, Events, Macros, Disc, Compare, Demux, Media, Menu, Text }
-/// The pages in the navigation. The others are reached through the menu.
-pub const PAGES: [(Page, str); 17] = [(.Disc, "Disc"), (.Compare, "Compare"), (.Demux, "Demux"), (.Media, "Media"), (.Menu, "Menu"), (.Text, "Text"), (.Main, "Project"), (.Picture, "Picture"), (.Filters, "Filters"), (.Encoder, "Encoder"), (.Audio, "Audio"), (.Container, "Container"), (.Jobs, "Jobs"), (.Settings, "Settings"), (.Tools, "Tools"), (.Events, "Events"), (.Macros, "Macros")]
+@derive(Copy, Eq, Show) pub enum Page { Main, Picture, Filters, Encoder, Audio, Subtitles, Container, Jobs, Settings, Options, Tools, Events, Macros, Disc, Compare, Demux, Media, Menu, Text }
+/// The names of the pages, for `--page` and the menu command `page`.
+pub const PAGES: [(Page, str); 19] = [(.Disc, "Disc"), (.Compare, "Compare"), (.Demux, "Demux"), (.Media, "Media"), (.Menu, "Menu"), (.Text, "Text"), (.Main, "Project"), (.Picture, "Picture"), (.Filters, "Filters"), (.Encoder, "Encoder"), (.Audio, "Audio"), (.Subtitles, "Subtitles"), (.Container, "Container"), (.Jobs, "Jobs"), (.Settings, "Settings"), (.Options, "Options"), (.Tools, "Tools"), (.Events, "Events"), (.Macros, "Macros")]
 
 /// Which parameters a parameter row belongs to.
 @derive(Copy, Eq, Show) pub enum Owner { Video, Audio }
@@ -13,6 +13,8 @@ pub const PAGES: [(Page, str); 17] = [(.Disc, "Disc"), (.Compare, "Compare"), (.
     Tick
     /// Opens or closes the menu with this name.
     Menu(str)
+    /// Opens the menu with this name beside the button that stands at this place, or closes it.
+    Open { id: str, x: f32, y: f32, w: f32, h: f32 }
     /// A text field changed: its name and new text.
     Text { id: str, text: str }
     /// A choice in the menu `id`.
@@ -23,6 +25,7 @@ pub const PAGES: [(Page, str); 17] = [(.Disc, "Disc"), (.Compare, "Compare"), (.
     Group(str)
     Param { owner: Owner, id: str, value: f64 }
     Seek(i64)
+    SeekTo(i64)
     Tip(u64)
 }
 
@@ -60,6 +63,8 @@ pub struct State {
     pub group: str = ""
     pub search: str = ""
     pub menu: str = ""
+    /// Where the button of the open menu stands. Without a width the menu is shown in the middle.
+    pub anchor: ui.Rect = ui.Rect.zero()
     /// The field being typed in, so that half-written numbers stay as typed.
     pub edit: str = ""
     pub typed: str = ""
@@ -77,8 +82,11 @@ pub struct State {
     pub shot: str = ""
     pub shot_w: u64 = 0
     pub shot_h: u64 = 0
+    /// Stays when another video is opened, so that the next picture takes its place; `shot` tells if it is current.
     pub image: ui.ImageId = ui.ImageId.none()
     pub jobs: Vec<rip.store.Job> = []
+    /// Names of the jobs that ended well since the window was opened.
+    pub finished: Vec<str> = []
     pub status: Vec<rip.runner.Status> = []
     pub paused: bool = false
     pub command: str = ""
@@ -199,15 +207,18 @@ fn State.collect(mut s: State) needs { std.sys.Fs, std.sys.Process, std.sys.Cloc
         else if b.kind.starts_with("probe") && r.what == "video" { s.rivals.push(Rival { p: r.project.clone() }); s.rival = s.rivals.len() - 1; s.page = .Compare; let i = s.rival; s.show_rival(i) }
         else if b.kind == "probe" { s.demux = r.project.clone(); s.ticked = []; for x in s.demux.media.streams { if x.kind != .Other { s.ticked.push(x.index) } }; s.demux_dir = rip.files.dir(r.project.source); s.page = .Demux }
         else if b.kind == "media" || b.kind == "update" { s.title = if b.kind == "media" { "Media Info" } else { "Updates" }; s.text_ = r.text.clone(); s.page = if b.kind == "media" { .Media } else { .Text } }
-        else if b.kind == "demux" || b.kind == "animate" || b.kind == "thumbs" || b.kind == "batch" { s.title = if b.kind == "batch" { "Batch" } else { "Done" }; s.text_ = if r.notes.is_empty() { "All files were added to the job list." } else { std.text.join(r.notes, "\n") }; s.page = .Text; s.jobs = rip.store.jobs(s.dir) }
+        else if b.kind == "demux" || b.kind == "animate" || b.kind == "thumbs" || b.kind == "batch" { s.title = if b.kind == "batch" { "Batch" } else { "Done" }; s.text_ = if r.notes.is_empty() { "All files were added to the job list." } else { std.text.join(r.notes, "\n") }; s.page = .Text; s.read_jobs() }
         else if b.kind == "png" { s.note = "Saved ${r.files[0]}." }
         else if b.kind == "script" { s.p = r.project.clone(); s.stale = true; if r.text.is_empty() { s.note = "The script has finished." } else { s.title = rip.files.name(r.what); s.text_ = r.text.clone(); s.page = .Text } }
         else if b.kind == "hdr" { s.p.dv_file = r.project.dv_file.clone(); s.p.hdr10plus_file = r.project.hdr10plus_file.clone(); let e = rip.source.params(s.p); rip.hdr.attach(s.p, mut e); rip.source.store_params(mut s.p, e); s.note = if r.notes.is_empty() { "The metadata was extracted." } else { std.text.join(r.notes, " ") } }
-        else if b.kind == "load" { s.p = r.project.clone(); s.path = if rip.files.ext(r.files[0]) == "srip" { "" } else { r.files[0].clone() }; s.profiles = rip.script.profiles(s.p.engine); s.frame = 0; s.track = 0; s.page = .Main; s.stale = true; s.note = std.text.join(r.notes, " "); s.show_frame() }
+        else if b.kind == "load" { s.p = r.project.clone(); s.path = if rip.files.ext(r.files[0]) == "srip" { "" } else { r.files[0].clone() }; s.profiles = rip.script.profiles(s.p.engine); s.frame = opening(s.p); s.track = 0; s.page = .Main; s.stale = true; s.note = std.text.join(r.notes, " "); s.show_frame() }
         else if b.kind == "open" || b.kind == "disc" || b.kind == "merge" {
             s.p = r.project.clone()
             s.path = ""
-            s.frame = 0
+            s.frame = opening(s.p)
+            s.shot = ""
+            s.shot_w = 0
+            s.shot_h = 0
             s.mark = -1
             s.track = 0
             s.note = std.text.join(r.notes, " ")
@@ -244,6 +255,9 @@ fn State.sync_bitrate(mut s: State) {
     let id = rip.enc.bitrate_param(s.p.encoder)
     if e.has(id) { e.set_num(id, s.p.bitrate.to_f64()); rip.source.store_params(mut s.p, e) }
 }
+
+/// The frame to show first. Films begin with black, so it is a tenth into the video.
+fn opening(p: rip.Project) -> u64 { p.video().frames / 10 }
 
 fn State.save_settings(mut s: State) needs { std.sys.Fs } { let ok: Option<()> = try rip.store.save_settings(s.dir, s.set); if ok.is_none() { s.note = "Could not save the settings." } }
 
@@ -315,6 +329,9 @@ fn State.load(mut s: State, path: str) needs { std.sys.Fs, std.sys.Process, std.
         .Err(_) => s.note = "$path is missing or damaged."
     }
 }
+
+/// Stands for no audio track.
+const NO_TRACK: u64 = 4294967295
 
 fn whole(t: str) -> Option<u64> { let n: Option<u64> = try std.num.parse_u64(t.trim()); n }
 fn real(t: str) -> Option<f64> { let n: Option<f64> = try std.num.parse_f64(t.trim()); n }
@@ -488,6 +505,7 @@ fn State.choose(mut s: State, id: str, at: u64) needs { std.sys.Fs } {
         }
         "add-filter" => if at < s.profiles.len() { let f = s.profiles[at].clone(); s.p.filters.push(f); s.stale = true }
         "track-profile" => if row < s.p.tracks.len() { s.p.tracks[row].profile = rip.audio.PROFILES[at].clone(); s.p.tracks[row].values = []; if s.p.tracks[row].command.is_empty() { s.p.tracks[row].command = "%app_path:ffmpeg% -y -hide_banner -i %input% -map 0:a:%streamid0% -c:a libopus -b:a 128k %output%" } }
+        "own-filter" => { let own = own_filters(s); if at < own.len() { let f = s.set.filters[own[at]].filter.clone(); s.p.filters.push(f); s.stale = true } }
         "o-profile" => s.p.opts.audio_profile = rip.audio.PROFILES[at].clone()
         "o-cca" => s.p.opts.comp_check_action = match at { 0 => .AdjustFileSize, 1 => .AdjustImageSize, _ => .Nothing }
         "template" => if at < s.templates.len() { s.p = rip.store.load_template(s.dir, s.templates[at], s.set.tools); s.path = ""; s.group = ""; s.profiles = rip.script.profiles(s.p.engine); s.shot = ""; s.set.template = s.templates[at].clone(); s.save_settings() }
@@ -526,7 +544,7 @@ fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Proce
         "merge" => s.pick("pick-merge", false, false)
         "batch" => s.pick("pick-batch", false, false)
         "open-project" => s.pick("pick-source", false, false)
-        "close" => { s.p = rip.store.load_template(s.dir, s.set.template, s.set.tools); s.path = ""; s.shot = ""; s.shot_w = 0; s.shot_h = 0; s.image = ui.ImageId.none(); s.note = "" }
+        "close" => { s.p = rip.store.load_template(s.dir, s.set.template, s.set.tools); s.path = ""; s.shot = ""; s.shot_w = 0; s.shot_h = 0; s.note = "" }
         "new-window" => { let _ = spawn(rip.enc.esc(s.me)) }
         "exit" => s.quit = true
         "pick-hard-subtitle" => s.pick("pick-hard-subtitle", false, false)
@@ -578,7 +596,7 @@ fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Proce
         "menu-del" => { let _ = s.set.menu.try_remove(at); s.save_settings() }
         "menu-up" => if at > 0 && at < s.set.menu.len() { let a = s.set.menu[at].clone(); s.set.menu[at] = s.set.menu[at - 1].clone(); s.set.menu[at - 1] = a; s.save_settings() }
         "menu-reset" => { s.set.menu = rip.commands.default_menu(); s.save_settings() }
-        "open-path" => if !s.typed.trim().is_empty() { let f = s.typed.trim(); if rip.bluray.is_disc(f) { s.launch("scan", rip.cli.Task { project: s.p.clone(), files: [f] }) } else if is_project(f) { s.load(f) } else { s.launch("open", rip.cli.Task { project: s.p.clone(), files: [f] }) } }
+        "open-path" => if s.edit == "source" && !s.typed.trim().is_empty() { let f = s.typed.trim(); if rip.bluray.is_disc(f) { s.launch("scan", rip.cli.Task { project: s.p.clone(), files: [f] }) } else if is_project(f) { s.load(f) } else { s.launch("open", rip.cli.Task { project: s.p.clone(), files: [f] }) } }
         "recent" => if at < s.set.recent.len() { s.launch("open", rip.cli.Task { project: s.p.clone(), files: [s.set.recent[at].clone()] }) }
         "browse" => s.pick(["pick-target", "pick-audio", "pick-subtitle", "pick-cover", "pick-attachment", "pick-target-folder", "pick-temp"][at], at == 5 || at == 6, at == 0)
         "save" => if s.path.is_empty() { s.pick("pick-project", false, true) } else { match try rip.store.save_project(s.path, s.p) { .Ok(_) => s.note = "Saved.", .Err(_) => s.note = "Could not write ${s.path}." } }
@@ -610,7 +628,12 @@ fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Proce
         "filter-line" => if at < s.p.filters.len() { s.p.filters[at].script.push("\n") }
         "filter-save" => if at < s.p.filters.len() { s.set.filters.push(rip.store.SavedFilter { engine: s.p.engine, filter: s.p.filters[at].clone() }); s.save_settings(); s.note = "Saved to your own filters." }
         "filter-own" => if at < s.set.filters.len() { let f = s.set.filters[at].filter.clone(); s.p.filters.push(f); s.stale = true }
-        "track" => s.track = at
+        "track" => s.track = if s.track == at { NO_TRACK } else { at }
+        "track-edit" => { s.track = at; s.page = .Audio }
+        "add-audio" => s.pick("pick-audio", false, false)
+        "note-clear" => s.note = ""
+        "done-del" => { let _ = s.finished.try_remove(at) }
+        "encode" => { s.act("next", 0); if s.page == .Jobs && s.note.is_empty() && !s.working() { s.act("start", 0) } }
         "track-del" => { let _ = s.p.tracks.try_remove(at); s.track = 0 }
         "track-up" => if at > 0 && at < s.p.tracks.len() { let a = s.p.tracks[at].clone(); s.p.tracks[at] = s.p.tracks[at - 1].clone(); s.p.tracks[at - 1] = a; s.track = at - 1 }
         "track-add" => { let list = s.p.media.of(.Audio); if at < list.len() { s.p.tracks.push(rip.source.track_of(s.p.source, list[at], s.p.opts.audio_profile)); s.track = s.p.tracks.len() - 1 } }
@@ -646,16 +669,24 @@ fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Proce
         "ev-del" => { let _ = s.set.events.try_remove(at); s.save_settings() }
         _ => {}
     }
-    s.jobs = rip.store.jobs(s.dir)
+    s.read_jobs()
 }
 
 fn State.go_fix(mut s: State, go: rip.assistant.Go) {
     s.page = match go { .Open | .Target | .Resize | .Nothing => .Main, .Crop | .Preview => .Picture, .Filters => .Filters, .Encoder | .CompCheck => .Encoder, .Container => .Container, .Audio => .Audio, .Tools => .Tools }
+    if s.p.source.is_empty() && go == .Open { s.page = .Main }
+}
+
+/// Reads the job list. A job that ran and is gone has ended well; the others stay in the list.
+fn State.read_jobs(mut s: State) needs { std.sys.Fs } {
+    let now = rip.store.jobs(s.dir)
+    for j in s.jobs { if j.state == "Running" { let there = false; for k in now { if k.path == j.path { there = true } }; if !there { s.finished.push(j.name.clone()) } } }
+    s.jobs = now
 }
 
 /// Reads what the worker reports.
 fn State.poll(mut s: State) needs { std.sys.Fs } {
-    s.jobs = rip.store.jobs(s.dir)
+    s.read_jobs()
     let list: Vec<rip.runner.Status> = []
     for f in rip.files.list("${s.dir}/status") {
         let x: Option<rip.runner.Status> = try std.json.decode<rip.runner.Status>(rip.store.read_text("${s.dir}/status/$f") ?? "")
@@ -675,15 +706,17 @@ pub fn State.update(mut s: State, m: Msg) needs { std.sys.Fs, std.sys.Process, s
             if s.stale && !s.running("refresh") && !s.p.source.is_empty() { s.stale = false; s.launch("refresh", rip.cli.Task { project: s.p.clone() }) }
             return
         }
-        .Go(p) => { s.page = p; s.search = ""; s.edit = ""; s.group = ""; if p == .Picture && s.shot.is_empty() { s.show_frame() } }
-        .Menu(id) => s.menu = if was == id { "" } else { id.clone() }
+        .Go(p) => { s.page = p; s.note = ""; s.search = ""; s.edit = ""; s.group = ""; if p == .Picture && s.shot.is_empty() { s.show_frame() } }
+        .Menu(id) => { s.menu = if was == id { "" } else { id.clone() }; s.anchor = ui.Rect.zero() }
+        .Open { id, x, y, w, h } => { s.menu = if was == id { "" } else { id.clone() }; s.anchor = ui.Rect.new(x, y, w, h) }
         .Text { id, text } => { s.text(id, text); if id == "frame" || id == "time" { s.show_frame() }; if id == "cframe" { for i in 0..s.rivals.len() { s.show_rival(i) } }; if id.starts_with("menu-") || id.starts_with("dm-") || id.starts_with("an-") { s.save_settings() }; if id.starts_with("s-") || id.starts_with("tool") || id.starts_with("ev-") { s.save_settings() } }
-        .Pick { id, at } => { s.edit = ""; s.choose(id, at); if id == "chapter" { s.show_frame() }; if id == "zoom" { for i in 0..s.rivals.len() { s.show_rival(i) } }; if id.starts_with("ev-") { s.save_settings() } }
+        .Pick { id, at } => { s.edit = ""; if id == "add-track" { s.act(if at < s.p.media.of(.Audio).len() { "track-add" } else { "add-audio" }, at) }; s.choose(id, at); if id == "chapter" { s.show_frame() }; if id == "zoom" { for i in 0..s.rivals.len() { s.show_rival(i) } }; if id.starts_with("ev-") { s.save_settings() } }
         .Flip(id) => { s.flip(id); if id == "filtered" { s.show_frame() }; if id == "dark" || id == "s-notify" || id.starts_with("dm-") || id.starts_with("ev-") { s.save_settings() } }
         .Do { what, at } => { s.act(what, at); if what != "import" && what != "save-template" { s.edit = "" } }
         .Group(g) => { s.group = g.clone(); s.search = "" }
         .Param { owner, id, value } => { s.edit = ""; s.set_param(owner, id) { mut e => let i = e.at(id); e.set_num(id, std.num.clamp(value, e.defs[i].min, e.defs[i].max)) } }
         .Seek(d) => { let n = s.frame.to_i64() + d; s.edit = ""; s.frame = std.num.clamp(n, 0, std.num.max(s.p.video().frames, 1).to_i64() - 1).to_u64(); s.show_frame() }
+        .SeekTo(n) => { s.edit = ""; s.frame = std.num.clamp(n, 0, std.num.max(s.p.video().frames, 1).to_i64() - 1).to_u64(); s.show_frame() }
         .Tip(i) => if i < s.tips.len() { s.go_fix(s.tips[i].go) }
     }
     if !s.command.is_empty() && m != .Tick && !(m is .Do { .. }) { s.command = rip.job.preview(s.p, s.set, s.dir) }

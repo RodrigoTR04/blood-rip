@@ -41,7 +41,7 @@ build/blood-rip encode film.mkv --encoder x265 --args "--preset slow --crf 20" -
 ```
 
 `ffmpeg`, `ffprobe` and `bash` are required. Encoders, `mkvmerge`, `MP4Box` and the others are used when
-they are installed; the Tools page shows what was found. Settings are in `~/.config/blood-rip`.
+they are installed; Settings, Programs shows what was found. Settings are in `~/.config/blood-rip`.
 
 NVEncC's colour space conversion, HDR to SDR conversion and some of its scalers also need `libnvrtc.so` and
 the NPP libraries, which come with NVIDIA's CUDA toolkit and not with the driver.

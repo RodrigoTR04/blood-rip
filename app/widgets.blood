@@ -1,74 +1,179 @@
-/// The small parts all pages are made of.
+/// The look of the window, and the small parts all pages are made of.
 namespace app
 
-pub struct Look { pub t: ui.Theme, pub kit: ui.tokens.Theme }
-pub fn look_of(s: State) -> Look { if s.set.dark { Look { t: ui.Theme.dark(), kit: .Dark } } else { Look { t: ui.Theme.light(), kit: .Light } } }
+/// The palette. `t` holds the basic colours; the others say what they mean.
+pub struct Look {
+    pub t: ui.Theme
+    pub kit: ui.tokens.Theme
+    /// Controls that stand on a card.
+    pub raised: ui.Color
+    /// The inside of text fields.
+    pub well: ui.Color
+    pub ok: ui.Color
+    pub warn: ui.Color
+    pub bad: ui.Color
+    pub info: ui.Color
+}
+fn rgb(x: u32) -> ui.Color { ui.Color.from_rgb(x, 1.0) }
+fn white() -> ui.Color { rgb(0xffffff) }
+pub fn look_of(s: State) -> Look {
+    if s.set.dark {
+        Look {
+            t: ui.Theme { bg: rgb(0x0f1013), surface: rgb(0x18191e), border: rgb(0x2b2d35), text: rgb(0xf1f2f4), muted: rgb(0xa6aab5), subtle: rgb(0x7d8290), accent: rgb(0xdc2626) }
+            kit: .Dark, raised: rgb(0x25272e), well: rgb(0x101115), ok: rgb(0x4ade80), warn: rgb(0xfbbf24), bad: rgb(0xf87171), info: rgb(0x7cb7ff)
+        }
+    } else {
+        Look {
+            t: ui.Theme { bg: rgb(0xf4f4f6), surface: rgb(0xffffff), border: rgb(0xd9dae0), text: rgb(0x1a1b1f), muted: rgb(0x555966), subtle: rgb(0x71757f), accent: rgb(0xc81e1e) }
+            kit: .Light, raised: rgb(0xf0f0f3), well: rgb(0xfafafb), ok: rgb(0x15803d), warn: rgb(0xa16207), bad: rgb(0xb91c1c), info: rgb(0x1d5fb8)
+        }
+    }
+}
+/// `c` with some of the text colour in it, for hovering.
+fn lift(l: Look, c: ui.Color, a: f32) -> ui.Color { ui.Color.over_srgb(c, l.t.text, a) }
 
 fn body() -> ui.Font { ui.Font.sized(13.0, ui.FACE_REGULAR) }
 fn small() -> ui.Font { ui.Font.sized(12.0, ui.FACE_REGULAR) }
+fn mono() -> ui.Font { ui.Font.sized(12.0, ui.FACE_MONO) }
+fn strong() -> ui.Font { ui.Font.sized(13.0, ui.FACE_SEMIBOLD) }
 
-fn txt(mut v: ui.View<Msg>, l: Look, key: str, s: str) { let st = v.style(ui.Style { color: .Some(l.t.text), font: body() }); v.text(key, s, st) }
-fn dim(mut v: ui.View<Msg>, l: Look, key: str, s: str) { let st = v.style(ui.Style { color: .Some(l.t.muted), font: small() }); v.text(key, s, st) }
-fn head(mut v: ui.View<Msg>, l: Look, key: str, s: str) { let st = v.style(ui.Style { color: .Some(l.t.text), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) }); v.text(key, s, st) }
+fn ink(mut v: ui.View<Msg>, key: str, s: str, font: ui.Font, c: ui.Color) { let st = v.style(ui.Style { color: .Some(c), font }); v.text(key, s, st) }
+fn txt(mut v: ui.View<Msg>, l: Look, key: str, s: str) { ink(mut v, key, s, body(), l.t.text) }
+fn dim(mut v: ui.View<Msg>, l: Look, key: str, s: str) { ink(mut v, key, s, small(), l.t.muted) }
+fn code(mut v: ui.View<Msg>, l: Look, key: str, s: str) {
+    let st = v.style(ui.Style { bg: .Some(l.well), border_w: 1.0, border: .Some(l.t.border), radius: 6.0, pad: ui.Insets.xy(10.0, 8.0) })
+    v.col(key, ui.Box { style: st }) { mut v => ink(mut v, "t", s, mono(), l.t.muted) }
+}
 
-fn btn(mut v: ui.View<Msg>, l: Look, key: str, label: str, move m: Msg) { ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { size: .Sm }, l.kit, move m) }
+@derive(Copy, Eq) pub enum Kind { Primary, Normal, Ghost, Danger }
+
+/// A push button. Buttons in one row have the height of the fields beside them.
+fn push(mut v: ui.View<Msg>, l: Look, key: str, label: str, kind: Kind, disabled: bool, h: f32, move m: Msg) {
+    let (bg, fg, edge) = match kind {
+        .Primary => (l.t.accent, white(), l.t.accent)
+        .Normal => (l.raised, l.t.text, lift(l, l.raised, 0.08))
+        .Ghost => (ui.Color.clear(), l.t.muted, ui.Color.clear())
+        .Danger => (ui.Color.clear(), l.bad, l.bad.with_alpha(0.45))
+    }
+    let hover = match kind { .Primary => ui.Color.over_srgb(bg, rgb(0x000000), 0.14), .Danger => ui.Color.over_srgb(l.t.bg, l.bad, 0.14), .Ghost => lift(l, l.t.surface, 0.09), .Normal => lift(l, bg, 0.09) }
+    let font = ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+    // The label is drawn from the top, so the padding centres it.
+    let pad = ui.Insets.xy(if h > 32.0 { 18.0 } else { 12.0 }, (h - 19.0) / 2.0)
+    if disabled {
+        let _ = move m
+        let st = v.style(ui.Style { bg: .Some(bg), border_w: 1.0, border: .Some(edge), radius: 6.0, pad, opacity: 0.4 })
+        v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: h }, align: .Center, style: st }) { mut v => v.describe(ui.DISABLED, ""); ink(mut v, "label", label, font, fg) }
+        return
+    }
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style { font, bg: .Some(bg), hover_bg: .Some(hover), pressed_bg: .Some(hover), color: .Some(fg), hover_color: .Some(if kind == .Ghost { l.t.text } else { fg }), border_w: 1.0, border: .Some(edge), radius: 6.0, pad, focus_for: id })
+    v.button_box(key, label, .Hug, .Fixed { pt: h }, st, move m)
+}
+fn btn(mut v: ui.View<Msg>, l: Look, key: str, label: str, move m: Msg) { push(mut v, l, key, label, .Normal, false, 30.0, move m) }
 fn go(mut v: ui.View<Msg>, l: Look, key: str, label: str, what: str, at: u64) { btn(mut v, l, key, label, .Do { what: what.clone(), at }) }
-fn main_btn(mut v: ui.View<Msg>, l: Look, key: str, label: str, disabled: bool, what: str) { ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled }, l.kit, .Do { what: what.clone(), at: 0 }) }
-fn check(mut v: ui.View<Msg>, l: Look, id: str, label: str, on: bool) { box(mut v, l, id, label, on, .Flip(id.clone())) }
+fn quiet(mut v: ui.View<Msg>, l: Look, key: str, label: str, what: str, at: u64) { push(mut v, l, key, label, .Ghost, false, 30.0, .Do { what: what.clone(), at }) }
+fn main_btn(mut v: ui.View<Msg>, l: Look, key: str, label: str, disabled: bool, what: str) { push(mut v, l, key, label, .Primary, disabled, 30.0, .Do { what: what.clone(), at: 0 }) }
 
-/// A checkbox. The kit's own draws its tick as a character that many Linux fonts lack.
+/// A square button with a picture. `label` is what screen readers say.
+fn tool(mut v: ui.View<Msg>, l: Look, key: str, label: str, i: Icon, move m: Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 } }) { mut v =>
+        let id = v.scope_id().child("b")
+        let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(lift(l, l.t.surface, 0.1)), pressed_bg: .Some(lift(l, l.t.surface, 0.16)), radius: 6.0, pad: ui.Insets.zero(), focus_for: id })
+        v.button_box("b", "", .Fill, .Fill, st, move m)
+        v.describe_label(label)
+        v.col("o", ui.Box { h: .Fill, pad: ui.Insets.all(8.0) }) { mut v => icon(mut v, "i", i, 14.0, l.t.muted) }
+    }
+}
+
+fn check(mut v: ui.View<Msg>, l: Look, id: str, label: str, on: bool) { box(mut v, l, id, label, on, .Flip(id.clone())) }
+/// A checkbox. The whole line can be clicked.
 fn box(mut v: ui.View<Msg>, l: Look, key: str, label: str, on: bool, move m: Msg) {
-    let edge = v.style(ui.Style { border_w: 1.5, border: .Some(if on { l.t.accent } else { l.t.muted }), radius: 4.0, pad: ui.Insets.all(3.5) })
-    let dot = v.style(ui.Style { bg: .Some(if on { l.t.accent } else { l.t.bg }), radius: 2.0 })
-    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+    let edge = v.style(ui.Style { bg: .Some(if on { l.t.accent } else { l.well }), border_w: 1.5, border: .Some(if on { l.t.accent } else { l.t.subtle }), radius: 4.0 })
+    let line = v.style(ui.Style { radius: 5.0, hover_bg: .Some(lift(l, l.t.surface, 0.05)), pad: ui.Insets { left: 4.0, top: 4.0, right: 8.0, bottom: 4.0 } })
+    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center, style: line }) { mut v =>
         v.on_click(move m)
-        v.col("box", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: edge }) { mut v => v.rect("dot", ui.Box { h: .Fill, style: dot }) }
+        v.stack("box", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, style: edge }) { mut v => if on { icon(mut v, "tick", .Check, 17.0, white()) } }
         txt(mut v, l, "label", label)
     }
 }
 
 /// A text field. While it is being typed in it shows what was typed, even if that is no number yet.
-fn field(mut v: ui.View<Msg>, l: Look, s: State, id: str, label: str, value: str, w: ui.Sizing) {
+fn field(mut v: ui.View<Msg>, l: Look, s: State, id: str, label: str, value: str, w: ui.Sizing) { entry(mut v, l, s, id, label, value, w, body()) }
+fn entry(mut v: ui.View<Msg>, l: Look, s: State, id: str, label: str, value: str, w: ui.Sizing, font: ui.Font) {
     let shown = if s.edit == id { s.typed.clone() } else { value.clone() }
-    let st = v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0), radius: 5.0, bg: .Some(l.t.bg), color: .Some(if shown.is_empty() { l.t.subtle } else { l.t.text }), border_w: 1.0, border: .Some(l.t.border), font: body() })
-    v.field(id, label, shown, ui.FieldSpec { w, h: .Fixed { pt: 28.0 }, style: st }) { move t => Msg.Text { id: id.clone(), text: t } }
+    let st = v.style(ui.Style { pad: ui.Insets.xy(9.0, 6.0), radius: 6.0, bg: .Some(l.well), color: .Some(if shown.is_empty() { l.t.subtle } else { l.t.text }), border_w: 1.0, border: .Some(lift(l, l.t.border, 0.06)), hover_border: .Some(l.t.subtle), pressed_border: .Some(l.t.accent), font })
+    v.field(id, label, shown, ui.FieldSpec { w, h: .Fixed { pt: 30.0 }, style: st }) { move t => Msg.Text { id: id.clone(), text: t } }
 }
+/// Pressing Enter in the field drawn last does `what`.
+fn enter(mut v: ui.View<Msg>, what: str) { v.on_key(.Enter, ui.Mods {}, .Do { what: what.clone(), at: 0 }) }
 
 /// A label with a control to its right.
 fn row(mut v: ui.View<Msg>, l: Look, key: str, label: str, f: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-        v.col("l", ui.Box { w: .Fixed { pt: 170.0 } }) { mut v => txt(mut v, l, "t", label) }
+    v.row(key, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.col("l", ui.Box { w: .Fixed { pt: 200.0 } }) { mut v => ink(mut v, "t", label, body(), l.t.muted) }
         f(mut v)
     }
 }
-
-/// A button that opens a list below it. Long lists scroll.
-fn menu(mut v: ui.View<Msg>, l: Look, s: State, id: str, label: str, list: Vec<str>, w: f32) {
-    let open = s.menu == id
-    v.col("menu-$id", ui.Box { w: .Fixed { pt: w } }) { mut v =>
-        ui.kit.button(mut v, "b", "$label", ui.kit.ButtonStyle { size: .Sm, fill: true }, l.kit, .Menu(id.clone()))
-        if open { entries(mut v, l, id, list) }
-    }
-}
-fn entries(mut v: ui.View<Msg>, l: Look, id: str, list: Vec<str>) {
-    let box = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 6.0, clip_children: true, pad: ui.Insets.all(3.0) })
-    let line = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), radius: 4.0, color: .Some(l.t.text), font: small(), hover_bg: .Some(ui.Color.over_srgb(l.t.surface, l.t.text, 0.08)) })
-    let h: f32 = if list.len() > 9 { 240.0 } else { list.len().to_f32() * 25.0 + 8.0 }
-    v.scroll("list", ui.Box { h: .Fixed { pt: h }, style: box }) { mut v =>
-        for i in 0..list.len() {
-            v.row_ix(i, ui.Box { style: line }) { mut v =>
-                v.on_click(.Pick { id: id.clone(), at: i })
-                v.label(list[i])
-            }
-        }
-    }
+/// A small label above a control.
+fn over(mut v: ui.View<Msg>, l: Look, key: str, label: str, w: ui.Sizing, f: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w, gap: 4.0 }) { mut v => ink(mut v, "l", label, ui.Font.sized(11.5, ui.FACE_MEDIUM), l.t.subtle); f(mut v) }
 }
 
+/// A button that shows the current choice and opens the list `id` over the page; see `choices`.
+fn menu(mut v: ui.View<Msg>, l: Look, s: State, id: str, label: str, w: ui.Sizing) {
+    v.stack("menu-$id", ui.Box { w, h: .Fixed { pt: 30.0 } }) { mut v =>
+        let on = s.menu == id
+        let me = v.scope_id().child("b")
+        let st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), bg: .Some(l.raised), hover_bg: .Some(lift(l, l.raised, 0.09)), pressed_bg: .Some(lift(l, l.raised, 0.09)), color: .Some(l.t.text), border_w: 1.0, border: .Some(if on { l.t.accent } else { lift(l, l.raised, 0.08) }), radius: 6.0, pad: ui.Insets { left: 11.0, top: 4.0, right: 28.0, bottom: 4.0 }, focus_for: me })
+        v.button_box("b", label, .Fill, .Fill, st, .Menu(id.clone()))
+        drops(mut v, id)
+        v.row("o", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 9.0, bottom: 0.0 } }) { mut v => v.decorative(); v.space(); icon(mut v, "c", .Down, 13.0, l.t.muted) }
+    }
+}
+/// Makes the part drawn last open the list `id` when it is pressed, and tells where it stands.
+fn drops(mut v: ui.View<Msg>, id: str) {
+    v.on_drag({ e => if e.kind is .Start { .Some(.Open { id: id.clone(), x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h }) } else { .None } })
+}
+
+fn panel(mut v: ui.View<Msg>, l: Look) -> ui.StyleId { v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 10.0, pad: ui.Insets.all(16.0) }) }
 fn card(mut v: ui.View<Msg>, l: Look, key: str, title: str, f: |mut ui.View<Msg>| -> ()) {
-    let st = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 8.0, pad: ui.Insets.all(12.0) })
-    v.col(key, ui.Box { gap: 8.0, style: st }) { mut v =>
-        if !title.is_empty() { head(mut v, l, "title", title) }
+    let st = panel(mut v, l)
+    v.col(key, ui.Box { gap: 10.0, style: st }) { mut v =>
+        if !title.is_empty() { ink(mut v, "title", title, ui.Font.sized(14.0, ui.FACE_SEMIBOLD), l.t.text) }
         f(mut v)
     }
+}
+/// The name of a page and what it is for.
+fn heading(mut v: ui.View<Msg>, l: Look, title: str, about: str) {
+    v.col("heading", ui.Box { gap: 3.0 }) { mut v =>
+        ink(mut v, "t", title, ui.Font.sized(20.0, ui.FACE_SEMIBOLD), l.t.text)
+        if !about.is_empty() { ink(mut v, "a", about, body(), l.t.muted) }
+    }
+}
+/// A short fact in a rounded frame.
+fn chip(mut v: ui.View<Msg>, l: Look, key: str, s: str, c: ui.Color) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(l.t.surface, c, 0.13)), radius: 5.0, pad: ui.Insets.xy(8.0, 3.0) })
+    v.row(key, ui.Box { w: .Hug, style: st }) { mut v => ink(mut v, "t", s, ui.Font.sized(11.5, ui.FACE_MEDIUM), c) }
+}
+/// What a page without content shows: a picture, what to do, and a button for it.
+fn blank(mut v: ui.View<Msg>, l: Look, i: Icon, title: str, about: str, button: str, what: str) {
+    v.col("blank", ui.Box { gap: 10.0, pad: ui.Insets.xy(20.0, 70.0) }) { mut v =>
+        v.row("i", ui.Box { justify: .Center }) { mut v => icon(mut v, "i", i, 44.0, l.t.subtle) }
+        v.row("t", ui.Box { justify: .Center }) { mut v => ink(mut v, "t", title, ui.Font.sized(16.0, ui.FACE_SEMIBOLD), l.t.text) }
+        v.row("a", ui.Box { justify: .Center }) { mut v => ink(mut v, "a", about, body(), l.t.muted) }
+        if !button.is_empty() { v.row("b", ui.Box { justify: .Center }) { mut v => main_btn(mut v, l, "b", button, false, what) } }
+    }
+}
+fn bar(mut v: ui.View<Msg>, l: Look, key: str, part: f64) {
+    let w = v.style(ui.Style { bg: .Some(lift(l, l.t.surface, 0.12)), corners: .Capsule, clip_children: true })
+    let f = v.style(ui.Style { bg: .Some(l.t.accent), corners: .Capsule })
+    let p = std.num.clamp(part, 0.0, 1.0).to_f32()
+    v.grid(key, ui.Box { h: .Fixed { pt: 6.0 }, style: w }, [.Fr { n: std.num.max(p, 0.001) }, .Fr { n: std.num.max(1.0 - p, 0.001) }]) { mut v => v.rect("f", ui.Box { h: .Fixed { pt: 6.0 }, style: f }); v.spacer("r", .Fill, .Fixed { pt: 6.0 }) }
 }
 fn names(list: [str]) -> Vec<str> { let o: Vec<str> = []; for x in list { o.push(x.clone()) }; o }
+/// `1.4 GiB`.
+fn bytes(n: u64) -> str { let m = n.to_f64() / 1048576.0; if m >= 1024.0 { "${rip.enc.fixed(m / 1024.0, 2)} GiB" } else { "${rip.enc.fixed(m, if m < 10.0 { 1 } else { 0 })} MiB" } }
+fn language(c: str) -> str {
+    match c { "eng" => "English", "deu" | "ger" => "German", "fra" | "fre" => "French", "spa" => "Spanish", "ita" => "Italian", "por" => "Portuguese", "jpn" => "Japanese", "kor" => "Korean", "zho" | "chi" => "Chinese", "rus" => "Russian", "nld" | "dut" => "Dutch", "pol" => "Polish", "swe" => "Swedish", "und" | "" => "Unknown language", _ => c.clone() }
+}
+fn channels(n: u64) -> str { match n { 1 => "Mono", 2 => "Stereo", 6 => "5.1", 8 => "7.1", _ => "$n channels" } }
