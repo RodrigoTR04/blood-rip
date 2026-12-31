@@ -1,0 +1,193 @@
+/// The start screen, and the overview of an open project.
+namespace app
+
+fn home_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let drop = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 14.0, pad: ui.Insets.xy(28.0, 30.0) })
+    v.col("open", ui.Box { gap: 16.0, style: drop }) { mut v =>
+        v.row("h", ui.Box { gap: 18.0, align: .Center }) { mut v =>
+            let tile = v.style(ui.Style { bg: .Some(l.t.accent), radius: 12.0, pad: ui.Insets.all(13.0) })
+            v.col("i", ui.Box { w: .Fixed { pt: 56.0 }, h: .Fixed { pt: 56.0 }, style: tile }) { mut v => icon(mut v, "i", .Film, 30.0, white()) }
+            v.col("t", ui.Box { gap: 4.0 }) { mut v =>
+                ink(mut v, "t", "What do you want to encode?", ui.Font.sized(22.0, ui.FACE_SEMIBOLD), l.t.text)
+                ink(mut v, "a", "Open a video. Black bars, audio tracks and a target file are set up for you.", body(), l.t.muted)
+            }
+            push(mut v, l, "b", "Open Video…", .Primary, s.running("open"), 40.0, .Do { what: "open", at: 0 })
+        }
+        v.row("p", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "source", "Or type a path here and press Enter", "", .Fill); enter(mut v, "open-path"); go(mut v, l, "load", "Open Path", "open-path", 0) }
+        v.row("tpl", ui.Box { gap: 10.0, align: .Center }) { mut v => dim(mut v, l, "l", "Start with the template"); menu(mut v, l, s, "template", if s.p.template.is_empty() { s.set.template.clone() } else { s.p.template.clone() }, .Fixed { pt: 260.0 }) }
+    }
+    v.row("more", ui.Box { gap: 12.0 }) { mut v =>
+        for (name, about, i, what) in [("Blu-ray Folder", "Pick a playlist from a disc", Icon.Disc, "open-disc"), ("Disc Image", "Open an ISO file", Icon.Disc, "open-image"), ("Join Files", "Several videos into one", Icon.Merge, "merge"), ("Batch", "Many videos, same settings", Icon.Files, "batch"), ("Project", "Continue a saved project", Icon.Folder, "open-project")] {
+            let st = v.style(ui.Style { bg: .Some(l.t.surface), hover_bg: .Some(l.raised), border_w: 1.0, border: .Some(l.t.border), hover_border: .Some(l.t.subtle), radius: 10.0, pad: ui.Insets.all(14.0) })
+            v.col(name, ui.Box { gap: 8.0, min_h: 104.0, style: st }) { mut v =>
+                v.on_click(.Do { what: what.clone(), at: 0 })
+                icon(mut v, "i", i, 20.0, l.t.muted)
+                ink(mut v, "t", name, strong(), l.t.text)
+                ink(mut v, "a", about, ui.Font.sized(11.5, ui.FACE_REGULAR), l.t.muted)
+            }
+        }
+    }
+    if !s.set.recent.is_empty() {
+        card(mut v, l, "recent", "Recent") { mut v =>
+            v.col("list", ui.Box { gap: 2.0 }) { mut v =>
+                for i in 0..s.set.recent.len() {
+                    let k = s.set.recent.len() - 1 - i
+                    let st = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(10.0, 7.0), hover_bg: .Some(l.raised) })
+                    v.row_ix(i, ui.Box { gap: 12.0, align: .Center, style: st }) { mut v =>
+                        v.on_click(.Do { what: "recent", at: k })
+                        icon(mut v, "i", .Film, 16.0, l.t.subtle)
+                        txt(mut v, l, "n", short(rip.files.name(s.set.recent[k]), 60))
+                        v.space()
+                        ink(mut v, "d", short(rip.files.dir(s.set.recent[k]), 50), small(), l.t.subtle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The picture, scaled to fit, with what is cropped away shaded.
+fn preview(mut v: ui.View<Msg>, l: Look, s: State, w: f32, h: f32) {
+    let x = s.p.video()
+    // Until the first picture is there, a box of the right shape holds its place.
+    let ready = !s.shot.is_empty() && !s.image.is_none() && s.shot_w > 0
+    let iw = if ready { s.shot_w.to_f32() } else { std.num.max(x.width, 16).to_f32() }
+    let ih = if ready { s.shot_h.to_f32() } else { std.num.max(x.height, 9).to_f32() }
+    let k = std.num.min(w / iw, h / ih)
+    let pw = iw * k
+    let ph = ih * k
+    let black = v.style(ui.Style { bg: .Some(rgb(0x000000)), radius: 8.0, clip_children: true })
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xdc2626, 0.42)) })
+    v.row("shot", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: ph }, justify: .Center, style: black }) { mut v =>
+        v.stack("pic", ui.Box { w: .Fixed { pt: pw }, h: .Fixed { pt: ph } }) { mut v =>
+            if ready { v.image("img", ui.Size { w: pw, h: ph }, s.image) }
+            else { v.row("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => ui.kit.spinner(mut v, "s", 24.0, rgb(0x9a9ea9)) } }
+            if !s.filtered && x.height > 0 && x.width > 0 && s.p.crop.any() {
+                let c = s.p.crop
+                let m = pw / x.width.to_f32()
+                v.col("mask", ui.Box { h: .Fill }) { mut v =>
+                    v.rect("t", ui.Box { h: .Fixed { pt: c.top.to_f32() * m }, style: shade })
+                    v.row("m", ui.Box { h: .Fill }) { mut v => v.rect("l", ui.Box { w: .Fixed { pt: c.left.to_f32() * m }, h: .Fill, style: shade }); v.space(); v.rect("r", ui.Box { w: .Fixed { pt: c.right.to_f32() * m }, h: .Fill, style: shade }) }
+                    v.rect("b", ui.Box { h: .Fixed { pt: c.bottom.to_f32() * m }, style: shade })
+                }
+            }
+        }
+    }
+}
+
+/// The parameters people change most, by the names the encoders use for them.
+const QUICK: [str; 22] = ["Codec", "-c:v", "Preset", "Speed", "Tune", "Mode", "RateMode", "RateControlMode", "Quant", "ConstantRateFactor", "ConstantRateFactorHigh", "ConstantRateFactorLow", "QuantizationParameter", "QuantizationParameterHigh", "QuantizationParameterLow", "CqLevel", "Quantizer", "QVBR", "QVBRAV1", "QP", "QPAV1", "Quality"]
+
+fn main_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let p = s.p
+    // In a small window the facts get a line of their own.
+    let roomy = room(mut v) > 860.0
+    v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.col("t", ui.Box { gap: 7.0 }) { mut v =>
+            ink(mut v, "t", short(rip.files.name(p.source), 70), ui.Font.sized(20.0, ui.FACE_SEMIBOLD), l.t.text)
+            if roomy { facts(mut v, l, s) }
+        }
+        quiet(mut v, l, "play", "Play", "play", 0)
+        go(mut v, l, "save", "Save Project", "save", 0)
+        go(mut v, l, "open", "Open Another…", "open", 0)
+        quiet(mut v, l, "close", "Close", "close", 0)
+    }
+    if !roomy { facts(mut v, l, s) }
+    let wide = room(mut v)
+    if wide > 860.0 {
+        let side = std.num.min(std.num.max(wide * 0.42, 400.0), 520.0)
+        v.row("two", ui.Box { gap: 14.0 }) { mut v =>
+            v.col("left", ui.Box { gap: 14.0 }) { mut v => look_card(mut v, l, s, wide - side - 14.0 - 34.0); target_card(mut v, l, s) }
+            v.col("right", ui.Box { w: .Fixed { pt: side }, gap: 14.0 }) { mut v => video_card(mut v, l, s); sound_card(mut v, l, s) }
+        }
+    } else { look_card(mut v, l, s, wide - 34.0); video_card(mut v, l, s); target_card(mut v, l, s); sound_card(mut v, l, s) }
+}
+
+fn facts(mut v: ui.View<Msg>, l: Look, s: State) {
+    let p = s.p
+    let x = p.video()
+    v.row("facts", ui.Box { gap: 6.0 }) { mut v =>
+        let facts: Vec<str> = [rip.calc.clock(p.media.seconds), "${x.width}×${x.height}", "${rip.enc.fmt(std.num.max(real(rip.enc.fixed(x.fps(), 3)) ?? 0.0, 0.0))} fps", std.text.ascii_upper_str(x.codec), "${x.bits} bit", bytes(p.media.bytes)]
+        if x.scan != "Progressive" { facts.push(x.scan.clone()) }
+        for i in 0..facts.len() { chip(mut v, l, "f$i", facts[i], l.t.muted) }
+        let hdr = if x.dv_profile > 0 { "Dolby Vision ${x.dv_profile}" } else if x.hdr10plus { "HDR10+" } else if x.transfer == "smpte2084" { "HDR10" } else if x.transfer == "arib-std-b67" { "HLG" } else { "" }
+        if !hdr.is_empty() { chip(mut v, l, "hdr", hdr, l.warn) }
+    }
+}
+
+fn look_card(mut v: ui.View<Msg>, l: Look, s: State, w: f32) {
+    let p = s.p
+    card(mut v, l, "look", "") { mut v =>
+        v.col("press", ui.Box {}) { mut v => v.on_click(.Go(.Picture)); v.describe_label("Edit the picture"); preview(mut v, l, s, w, 330.0) }
+        v.row("size", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            field(mut v, l, s, "width", "Width", "${p.width}", .Fixed { pt: 66.0 })
+            dim(mut v, l, "x", "×")
+            field(mut v, l, s, "height", "Height", "${p.height}", .Fixed { pt: 66.0 })
+            menu(mut v, l, s, "resize", "Resize", .Fixed { pt: 100.0 })
+            if p.filter_on("Resize") { quiet(mut v, l, "f", "Fix Shape", "fix-height", 0); quiet(mut v, l, "n", "Original", "no-resize", 0) }
+            v.space()
+            btn(mut v, l, "edit", "Crop and Cut", .Go(.Picture))
+        }
+        let off = rip.calc.ar_error(p)
+        if std.f64.abs(off) >= 0.5 { ink(mut v, "err", "The picture's shape is off by ${rip.enc.fixed(off, 1)} %. Fix Shape sets the height that fits.", small(), l.warn) }
+    }
+}
+
+fn target_card(mut v: ui.View<Msg>, l: Look, s: State) {
+    card(mut v, l, "target", "Save As") { mut v =>
+        v.row("r", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "target", "Target file", s.p.target, .Fill); go(mut v, l, "b", "Browse…", "browse", 0) }
+        v.row("s", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            menu(mut v, l, s, "muxer", s.p.muxer.name, .Fixed { pt: 190.0 })
+            dim(mut v, l, "o", "${rip.calc.clock(s.p.out_seconds())} at ${rip.enc.fmt(real(rip.enc.fixed(s.p.out_fps(), 3)) ?? 0.0)} fps")
+        }
+    }
+}
+
+fn video_card(mut v: ui.View<Msg>, l: Look, s: State) {
+    let p = s.p
+    let e = rip.source.params(p)
+    card(mut v, l, "video", "Video") { mut v =>
+        line_of(mut v, l, "enc", "Encoder") { mut v => menu(mut v, l, s, "encoder", rip.enc.title(p.encoder), .Fill) }
+        if p.encoder == "copy" { dim(mut v, l, "copy", "The video is taken over as it is: fast, and without any loss. Crop, resize and filters don't apply.") }
+        for id in QUICK { if e.has(id) { if e.visible(id) { quick(mut v, l, s, e, e.defs[e.at(id)]) } } }
+        if !rip.enc.quality_mode(e, p.encoder) {
+            line_of(mut v, l, "size", "File size") { mut v => field(mut v, l, s, "size", "Size in MiB", "${p.size}", .Fixed { pt: 90.0 }); dim(mut v, l, "u", "MiB") }
+            line_of(mut v, l, "rate", "Bitrate") { mut v => field(mut v, l, s, "bitrate", "Bitrate", "${p.bitrate}", .Fixed { pt: 90.0 }); dim(mut v, l, "u", "kbit/s") }
+        }
+        if p.encoder != "copy" { v.row("b", ui.Box { gap: 8.0 }) { mut v => v.space(); btn(mut v, l, "o", "All Options", .Go(.Encoder)) } }
+    }
+}
+fn line_of(mut v: ui.View<Msg>, l: Look, key: str, label: str, f: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v => v.col("l", ui.Box { w: .Fixed { pt: 92.0 } }) { mut v => ink(mut v, "t", label, body(), l.t.muted) }; f(mut v) }
+}
+/// A parameter in the short list. Numbers with a small range get a slider.
+fn quick(mut v: ui.View<Msg>, l: Look, s: State, e: rip.enc.Params, d: rip.enc.Param) {
+    let id = "param:${d.id}"
+    let label = match d.id { "RateControlMode" | "RateMode" => "Mode", "ConstantRateFactor" | "ConstantRateFactorHigh" | "ConstantRateFactorLow" | "CqLevel" => "Quality", "QuantizationParameter" | "QuantizationParameterHigh" | "QuantizationParameterLow" => "Quantizer", _ => d.text.clone() }
+    if d.kind == .Opt { line_of(mut v, l, id, label) { mut v => menu(mut v, l, s, id, e.option_text(d.id), .Fill) }; return }
+    if d.kind != .Num { return }
+    line_of(mut v, l, id, label) { mut v =>
+        if d.max - d.min <= 256.0 {
+            let spec = ui.kit.SliderSpec { min: d.min.to_f32(), max: d.max.to_f32(), step: d.step.to_f32(), width: 170.0 }
+            ui.kit.slider(mut v, "s", label, e.num(d.id).to_f32(), spec, l.kit) { x => Msg.Param { owner: .Video, id: d.id.clone(), value: tidy(x.to_f64(), d.decimals) } }
+        }
+        field(mut v, l, s, id, label, rip.enc.fmt(e.num(d.id)), .Fixed { pt: 64.0 })
+    }
+    if label != "Speed" { v.row("h-$id", ui.Box { pad: ui.Insets { left: 102.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => ink(mut v, "t", "Lower looks better and makes larger files.", ui.Font.sized(11.0, ui.FACE_REGULAR), l.t.subtle) } }
+}
+
+fn sound_card(mut v: ui.View<Msg>, l: Look, s: State) {
+    let p = s.p
+    card(mut v, l, "audio", "Audio") { mut v =>
+        for i in 0..p.tracks.len() {
+            v.row_ix(i, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.col("d", ui.Box { gap: 1.0 }) { mut v => txt(mut v, l, "n", language(p.tracks[i].lang)); dim(mut v, l, "c", short(track_text(p.tracks[i]), 34)) }
+                menu(mut v, l, s, "track-profile:$i", p.tracks[i].profile, .Fixed { pt: 124.0 })
+                btn(mut v, l, "e", "Edit", .Do { what: "track-edit", at: i })
+            }
+        }
+        if p.tracks.is_empty() { dim(mut v, l, "none", "The target will have no audio.") }
+        v.row("add", ui.Box {}) { mut v => menu(mut v, l, s, "add-track", "Add Track", .Fixed { pt: 124.0 }) }
+    }
+}
+fn track_text(t: rip.Track) -> str { "${std.text.ascii_upper_str(t.codec)}, ${channels(t.channels)}${if t.title.is_empty() { "" } else { ", ${t.title}" }}" }

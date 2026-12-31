@@ -1,0 +1,307 @@
+/// The frame around the pages: menus, the sidebar, the status bar, and lists that open over everything.
+namespace app
+
+const RAIL: f32 = 216.0
+const PAD: f32 = 22.0
+/// How wide a page's content is.
+fn room(mut v: ui.View<Msg>) -> f32 { std.num.max(v.width() - RAIL - PAD * 2.0, 320.0) }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let l = look_of(s)
+    let root = v.style(ui.Style { bg: .Some(l.t.bg) })
+    let pad = ui.Insets { left: PAD, top: 20.0, right: PAD, bottom: 24.0 }
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.col("frame", ui.Box { h: .Fill }) { mut v =>
+            menu_bar(mut v, l, s)
+            v.row("body", ui.Box { h: .Fill }) { mut v =>
+                rail(mut v, l, s)
+                // The encoder has two lists that scroll by themselves.
+                if s.page == .Encoder { v.col("page", ui.Box { h: .Fill, gap: 14.0, pad }) { mut v => encoder_page(mut v, l, s) } }
+                else { v.scroll("page-${s.page}", ui.Box { h: .Fill, gap: 14.0, pad }) { mut v => page(mut v, l, s) } }
+            }
+            status(mut v, l, s)
+        }
+        popup(mut v, l, s)
+    }
+    for i in 0..s.set.menu.len() { if key_of(s.set.menu[i].key) is .Some((k, m)) { v.key(k, m, .Do { what: "menu", at: i }) } }
+    v.key(.Escape, ui.Mods {}, .Menu(""))
+    if s.page == .Picture && !s.p.source.is_empty() {
+        for (k, d) in [(ui.KeyIn.Left, -1i64), (ui.KeyIn.Right, 1i64)] { v.key(k, ui.Mods {}, .Seek(d)); v.key(k, ui.Mods { shift: true }, .Seek(d * second(s))) }
+    }
+}
+
+fn page(mut v: ui.View<Msg>, l: Look, s: State) {
+    match s.page {
+        .Main => if s.p.source.is_empty() { home_page(mut v, l, s) } else { main_page(mut v, l, s) }
+        .Picture => picture_page(mut v, l, s), .Filters => filters_page(mut v, l, s), .Encoder => {}
+        .Audio => audio_page(mut v, l, s), .Subtitles => subtitles_page(mut v, l, s), .Container => container_page(mut v, l, s), .Jobs => jobs_page(mut v, l, s)
+        .Disc => disc_page(mut v, l, s), .Compare => compare_page(mut v, l, s), .Demux => demux_page(mut v, l, s), .Media => media_page(mut v, l, s)
+        .Text => { heading(mut v, l, s.title, ""); if !s.text_.is_empty() { code(mut v, l, "t", s.text_) } }
+        _ => { settings_tabs(mut v, l, s); match s.page { .Options => options_page(mut v, l, s), .Tools => tools_page(mut v, l, s), .Events => events_page(mut v, l, s), .Menu => menu_page(mut v, l, s), .Macros => macros_page(mut v, l, s), _ => settings_page(mut v, l, s) } }
+    }
+}
+
+/// Reads `Ctrl+Shift+O` or `F5`.
+pub fn key_of(t: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    let m = ui.Mods {}
+    let parts = t.split("+")
+    for i in 0..parts.len() {
+        let p = std.text.ascii_lower_str(parts[i].trim())
+        if i + 1 < parts.len() { match p { "ctrl" => m.cmd = true, "shift" => m.shift = true, "alt" => m.opt = true, _ => return .None }; continue }
+        if p.len() == 1 { return .Some((ui.KeyIn.Char { ch: p.byte(0).to_u32() }, m)) }
+        if p.starts_with("f") { let n = std.num.parse_u64(p[1..p.len()].clone()) ?? 0; if n > 0 && n < 25 { return .Some((ui.KeyIn.F { n: n.to_u8() }, m)) } }
+        return match p { "enter" => .Some((ui.KeyIn.Enter, m)), "space" => .Some((ui.KeyIn.Space, m)), "delete" => .Some((ui.KeyIn.Delete, m)), "home" => .Some((ui.KeyIn.Home, m)), "end" => .Some((ui.KeyIn.End, m)), _ => .None }
+    }
+    .None
+}
+
+/// `File | Open` -> `(File, Open)`.
+fn split_path(p: str) -> (str, str) { let i = p.find("|") ?? 0; if i == 0 { ("Tools", p.trim()) } else { (p[0..i].trim(), p[i + 1..p.len()].trim()) } }
+
+const BAR_H: f32 = 36.0
+/// The user's own menus.
+fn menu_bar(mut v: ui.View<Msg>, l: Look, s: State) {
+    let st = v.style(ui.Style { bg: .Some(l.t.surface), pad: ui.Insets.xy(10.0, 4.0) })
+    let groups: Vec<str> = []
+    for m in s.set.menu { let (g, _) = split_path(m.path); if !groups.contains(g) { groups.push(g) } }
+    if !groups.contains("Scripts") { groups.push("Scripts") }
+    v.row("menubar", ui.Box { h: .Fixed { pt: BAR_H }, gap: 2.0, align: .Center, style: st }) { mut v =>
+        for g in groups {
+            let on = s.menu == "bar:$g"
+            let item = v.style(ui.Style { pad: ui.Insets.xy(10.0, 5.0), radius: 6.0, font: body(), color: .Some(if on { l.t.text } else { l.t.muted }), bg: .Some(if on { l.raised } else { l.t.surface }), hover_bg: .Some(l.raised), hover_color: .Some(l.t.text) })
+            v.button_box("m-$g", g, .Hug, .Fixed { pt: 28.0 }, item, .Menu("bar:$g"))
+            drops(mut v, "bar:$g")
+        }
+        v.space()
+        if !s.path.is_empty() { dim(mut v, l, "path", rip.files.name(s.path)) }
+    }
+    line(mut v, l, "menuline")
+}
+fn line(mut v: ui.View<Msg>, l: Look, key: str) { let st = v.style(ui.Style { bg: .Some(l.t.border) }); v.rect(key, ui.Box { h: .Fixed { pt: 1.0 }, style: st }) }
+
+/// The sidebar. Each step says what is set there, so the whole job can be read at a glance.
+fn rail(mut v: ui.View<Msg>, l: Look, s: State) {
+    let side = v.style(ui.Style { bg: .Some(l.t.surface), pad: ui.Insets.xy(10.0, 12.0) })
+    v.scroll("rail", ui.Box { w: .Fixed { pt: RAIL }, h: .Fill, gap: 2.0, style: side }) { mut v =>
+        if s.p.source.is_empty() { step(mut v, l, s, .Main, "Start", "Open a video", .Film) }
+        else {
+            let p = s.p
+            step(mut v, l, s, .Main, "Overview", rip.files.name(p.source), .Film)
+            step(mut v, l, s, .Picture, "Picture", "${p.width}×${p.height}${if p.crop.any() { ", cropped" } else { "" }}${if p.ranges.is_empty() { "" } else { ", cut" }}", .Crop)
+            let on: u64 = 0
+            for f in p.filters { if f.active && f.category != "Source" { on += 1 } }
+            step(mut v, l, s, .Filters, "Filters", if !p.script_error.is_empty() { "Has an error" } else if on == 0 { "None" } else { "$on active" }, .Sliders)
+            step(mut v, l, s, .Encoder, "Video", video_text(s), .Chip)
+            let a: Vec<str> = []
+            for t in p.tracks { if t.profile != "None" { a.push(t.profile.clone()) } }
+            step(mut v, l, s, .Audio, "Audio", if a.is_empty() { "None" } else { std.text.join(a, ", ") }, .Sound)
+            let n: u64 = 0
+            for x in p.subtitles { if x.enabled { n += 1 } }
+            step(mut v, l, s, .Subtitles, "Subtitles", if n == 0 { "None" } else { count(n, "track") }, .Caption)
+            step(mut v, l, s, .Container, "Container", p.muxer.name, .Package)
+        }
+        rule(mut v, l, "r1")
+        let left: u64 = 0
+        for j in s.jobs { if j.active { left += 1 } }
+        let now = if s.status.is_empty() { "" } else { "${rip.enc.fixed(s.status[0].percent, 0)} % done" }
+        step(mut v, l, s, .Jobs, "Queue", if !now.is_empty() { now } else if left == 0 { "Empty" } else { count(left, "job") }, .Queue)
+        if !s.status.is_empty() { v.col("prog", ui.Box { pad: ui.Insets { left: 38.0, top: 0.0, right: 10.0, bottom: 6.0 } }) { mut v => bar(mut v, l, "b", s.status[0].percent / 100.0) } }
+        rule(mut v, l, "r2")
+        step(mut v, l, s, .Compare, "Compare", "", .Compare)
+        step(mut v, l, s, .Demux, "Demux", "", .Fork)
+        step(mut v, l, s, .Media, "Media Info", "", .Info)
+        step(mut v, l, s, .Settings, "Settings", "", .Gear)
+    }
+}
+fn rule(mut v: ui.View<Msg>, l: Look, key: str) { v.col(key, ui.Box { pad: ui.Insets.xy(8.0, 8.0) }) { mut v => line(mut v, l, "l") } }
+fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+/// `x265, slow, 20`.
+fn video_text(s: State) -> str {
+    let e = rip.source.params(s.p)
+    let o: Vec<str> = [rip.enc.title(s.p.encoder)]
+    if e.has("Preset") { if e.visible("Preset") { o.push(e.option_text("Preset")) } }
+    std.text.join(o, ", ")
+}
+fn is_settings(p: Page) -> bool { p is .Settings | .Options | .Tools | .Events | .Menu | .Macros }
+
+fn step(mut v: ui.View<Msg>, l: Look, s: State, page: Page, name: str, about: str, i: Icon) {
+    let on = page == s.page || page == .Settings && is_settings(s.page)
+    let st = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0), radius: 8.0, bg: .Some(if on { ui.Color.over_srgb(l.t.surface, l.t.accent, 0.2) } else { l.t.surface }), hover_bg: .Some(if on { ui.Color.over_srgb(l.t.surface, l.t.accent, 0.26) } else { lift(l, l.t.surface, 0.06) }) })
+    v.row("go-$name", ui.Box { gap: 11.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Go(page))
+        icon(mut v, "i", i, 17.0, if on { if s.set.dark { rgb(0xff7a7a) } else { l.t.accent } } else { l.t.muted })
+        v.col("t", ui.Box { gap: 1.0 }) { mut v =>
+            ink(mut v, "n", name, if on { strong() } else { ui.Font.sized(13.0, ui.FACE_MEDIUM) }, l.t.text)
+            if !about.is_empty() { ink(mut v, "a", short(about, 24), ui.Font.sized(11.0, ui.FACE_REGULAR), l.t.muted) }
+        }
+    }
+}
+/// The start of a long text. Letters outside ASCII are kept whole.
+fn short(t: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in t.chars() { if n == most { out.push("…"); break }; out.push_char(c); n += 1 }
+    out
+}
+
+/// What helpers are doing right now, in words.
+fn working_on(s: State) -> str {
+    for b in s.busy {
+        let t = match b.kind {
+            "open" => "Reading the video and looking for black bars…", "load" => "Opening the project…", "merge" => "Joining the files…", "batch" => "Adding the files to the queue…"
+            "disc" => "Copying the playlist to an MKV file. This takes as long as reading the disc…", "scan" => "Reading the disc…", "crop" => "Looking for black bars…", "check" => "Checking how well the video compresses…"
+            "demux" => "Writing the streams…", "media" => "Reading…", "animate" => "Making the animation…", "thumbs" => "Making the thumbnails…", "hdr" => "Extracting HDR metadata…", "script" => "Running the script…", "update" => "Looking for updates…", _ => ""
+        }
+        if !t.is_empty() { return t }
+    }
+    ""
+}
+
+/// The bar at the bottom: what to fix next, or the buttons that start the encode.
+fn status(mut v: ui.View<Msg>, l: Look, s: State) {
+    line(mut v, l, "statusline")
+    if !s.note.is_empty() {
+        let ns = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(l.t.surface, l.info, 0.12)), pad: ui.Insets { left: 18.0, top: 4.0, right: 12.0, bottom: 4.0 } })
+        v.row("note", ui.Box { gap: 10.0, align: .Center, style: ns }) { mut v =>
+            icon(mut v, "i", .Info, 15.0, l.info)
+            v.col("t", ui.Box {}) { mut v => txt(mut v, l, "t", s.note.replace("\n", "  ")) }
+            tool(mut v, l, "x", "Dismiss", .Close, .Do { what: "note-clear", at: 0 })
+        }
+    }
+    let st = v.style(ui.Style { bg: .Some(l.t.surface), pad: ui.Insets.xy(18.0, 10.0) })
+    let work = working_on(s)
+    let ready = s.tips.is_empty()
+    let empty = s.p.source.is_empty()
+    v.row("status", ui.Box { align: .Center, gap: 12.0, min_h: 58.0, style: st }) { mut v =>
+        let (title, text, c) = if !work.is_empty() { (work.clone(), "", l.info) }
+            else if ready { ("Ready to encode", s.p.target.clone(), l.ok) }
+            else if empty && s.tips[0].go == .Open { ("No video open", "Open a video, disc or project to begin.", l.t.subtle) }
+            else { ("${s.tips[0].title}${if s.tips.len() > 1 { "  (${s.tips.len() - 1} more)" } else { "" }}", s.tips[0].text.replace("\n", "  "), if s.tips[0].block { l.bad } else { l.warn }) }
+        if !work.is_empty() { ui.kit.spinner(mut v, "spin", 16.0, l.info) }
+        else { let dot = v.style(ui.Style { bg: .Some(c), radius: 5.0 }); v.rect("dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot }) }
+        v.col("text", ui.Box { gap: 2.0 }) { mut v => ink(mut v, "t", title, strong(), l.t.text); if !text.is_empty() { dim(mut v, l, "d", text) } }
+        let off = !work.is_empty()
+        if !ready && s.tips[0].go != .Open {
+            if s.tips[0].go != .Nothing { push(mut v, l, "show", "Show Me", if s.tips[0].block { .Primary } else { .Normal }, off, 36.0, .Tip(0)) }
+            if !s.tips[0].block { push(mut v, l, "next", "Ignore", .Normal, off, 36.0, .Do { what: "next", at: 0 }) }
+        } else if empty { if s.page != .Main { push(mut v, l, "open", "Open Video…", .Primary, off, 36.0, .Do { what: "open", at: 0 }) } }
+        else if s.working() { push(mut v, l, "next", "Add to Queue", .Primary, off, 36.0, .Do { what: "next", at: 0 }) }
+        else { push(mut v, l, "next", "Add to Queue", .Normal, off, 36.0, .Do { what: "next", at: 0 }); push(mut v, l, "encode", "Encode Now", .Primary, off, 36.0, .Do { what: "encode", at: 0 }) }
+    }
+}
+
+/// A list in which `now` is the chosen one.
+fn same(list: Vec<str>, now: str) -> (Vec<str>, Vec<str>, Option<u64>) { for i in 0..list.len() { if list[i] == now { return (list.clone(), [], .Some(i)) } }; (list.clone(), [], .None) }
+fn missing(ok: bool) -> str { if ok { "" } else { "not installed" } }
+
+/// The entries of the list `id`: their texts, a note for the right side, and which one is chosen.
+fn choices(s: State, id: str) -> (Vec<str>, Vec<str>, Option<u64>) {
+    let (name, at) = split_id(id)
+    let p = s.p
+    if id.starts_with("bar:") {
+        let list: Vec<str> = []
+        let keys: Vec<str> = []
+        for (n, k, _, _) in bar_entries(s, id[4..id.len()].clone()) { list.push(n.clone()); keys.push(k.clone()) }
+        return (list, keys, .None)
+    }
+    if param_of(id) is .Some((owner, pid)) {
+        if owner == .Audio && s.track >= p.tracks.len() { return ([], [], .None) }
+        let e = if owner == .Video { rip.source.params(p) } else { rip.audio.params_of(p.tracks[s.track]) }
+        if !e.has(pid) { return ([], [], .None) }
+        return (e.defs[e.at(pid)].options.clone(), [], .Some(e.num(pid).to_u64()))
+    }
+    match name {
+        "encoder" => {
+            let list: Vec<str> = []
+            let notes: Vec<str> = []
+            let now: Option<u64> = .None
+            for (k, t, tool) in rip.enc.CATALOG { if k == p.encoder { now = .Some(list.len()) }; list.push(t.clone()); notes.push(missing(s.set.tools.has(tool))) }
+            (list, notes, now)
+        }
+        "muxer" => {
+            let notes: Vec<str> = []
+            let now: Option<u64> = .None
+            for i in 0..rip.mux.NAMES.len() { let n = rip.mux.NAMES[i]; if n == p.muxer.name { now = .Some(i) }; notes.push(missing(s.set.tools.has(rip.mux.tool(n)))) }
+            (names(rip.mux.NAMES), notes, now)
+        }
+        "saved-encoder" => { let list: Vec<str> = []; for x in s.set.encoders { list.push(x.name.clone()) }; (list, [], .None) }
+        "engine" => same(["FFmpeg", "VapourSynth", "AviSynth+"], p.engine.name())
+        "add-filter" => { let list: Vec<str> = []; let kinds: Vec<str> = []; for f in s.profiles { list.push(f.name.clone()); kinds.push(f.category.clone()) }; (list, kinds, .None) }
+        "own-filter" => { let list: Vec<str> = []; for f in own_filters(s) { list.push(s.set.filters[f].filter.name.clone()) }; (list, [], .None) }
+        "add-track" => { let list: Vec<str> = []; for x in p.media.of(.Audio) { list.push("${language(x.lang)}, ${x.codec}, ${channels(x.channels)}") }; list.push("From another file…"); (list, [], .None) }
+        "track-profile" => if at < p.tracks.len() { same(names(rip.audio.PROFILES), p.tracks[at].profile) } else { ([], [], .None) }
+        "o-profile" => same(names(rip.audio.PROFILES), p.opts.audio_profile)
+        "o-cca" => (["File size", "Picture size", "Nothing"], [], .None)
+        "template" => same(s.templates, p.template)
+        "resize" => (["480p", "720p", "1080p", "1440p", "2160p"], [], .None)
+        "chapter" => { let list: Vec<str> = []; let when: Vec<str> = []; for q in p.media.chapters { list.push(q.title.clone()); when.push(rip.calc.clock(q.start)) }; (list, when, .None) }
+        "zoom" => same(["1x", "2x", "4x", "8x"], "${s.zoom}x")
+        "s-finish" => { let list: Vec<str> = []; for (n, _) in rip.extras.FINISH { list.push(n.clone()) }; same(list, s.set.finish_action) }
+        "ev-when" => if at < s.set.events.len() { same(names(rip.store.WHEN), s.set.events[at].when) } else { ([], [], .None) }
+        "ev-op" => if at < s.set.events.len() { same(names(rip.store.OPS), s.set.events[at].op) } else { ([], [], .None) }
+        _ => ([], [], .None)
+    }
+}
+/// `param:Preset` -> `(Video, Preset)`.
+fn param_of(id: str) -> Option<(Owner, str)> {
+    if id.starts_with("param:") { .Some((.Video, id[6..id.len()].clone())) } else if id.starts_with("aparam:") { .Some((.Audio, id[7..id.len()].clone())) } else { .None }
+}
+/// A menu's entries: text, key, and the button they stand for.
+fn bar_entries(s: State, g: str) -> Vec<(str, str, str, u64)> {
+    let list: Vec<(str, str, str, u64)> = []
+    for i in 0..s.set.menu.len() { let (a, b) = split_path(s.set.menu[i].path); if a == g { list.push((b, s.set.menu[i].key.clone(), "menu", i)) } }
+    if g == "Scripts" { for i in 0..s.scripts.len() { list.push((rip.files.name(s.scripts[i]), "", "script", i)) }; list.push(("Open Scripts Folder", "", "scripts", 0)) }
+    list
+}
+fn own_filters(s: State) -> Vec<u64> { let o: Vec<u64> = []; for i in 0..s.set.filters.len() { if s.set.filters[i].engine == s.p.engine { o.push(i) } }; o }
+
+/// Where a list of height `h` goes beside its button: below it, above it, or wherever it fits.
+fn place(a: ui.Rect, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32) {
+    if a.w == 0.0 { return (std.num.max((vw - w) / 2.0, 0.0), std.num.max((vh - h) / 2.0, 0.0)) }
+    let x = std.num.max(std.num.min(a.x, vw - w - 8.0), 8.0)
+    let below = a.y + a.h + 4.0
+    let y = if below + h <= vh - 8.0 { below } else if a.y - 4.0 - h >= 8.0 { a.y - 4.0 - h } else { std.num.max(vh - 8.0 - h, 8.0) }
+    (x, y)
+}
+
+/// The open list. It lies over the page, so nothing moves when it opens.
+fn popup(mut v: ui.View<Msg>, l: Look, s: State) {
+    if s.menu.is_empty() { return }
+    let (list, notes, now) = choices(s, s.menu)
+    if list.is_empty() { return }
+    let in_bar = s.menu.starts_with("bar:")
+    let vw = v.width()
+    let vh = v.height()
+    let widest: f32 = 0.0
+    for i in 0..list.len() { widest = std.num.max(widest, v.measure_text(list[i], body()) + if i < notes.len() && !notes[i].is_empty() { v.measure_text(notes[i], small()) + 28.0 } else { 0.0 }) }
+    let w = std.num.min(std.num.max(widest + 60.0, std.num.max(s.anchor.w, if in_bar { 230.0 } else { 120.0 })), vw - 16.0)
+    let h = std.num.min(std.num.min(list.len().to_f32() * 30.0 + 12.0, if in_bar { 640.0 } else { 432.0 }), vh - 16.0)
+    let (x, y) = place(s.anchor, w, h, vw, vh)
+    let over = v.style(ui.Style { overlay: true, blocks_input: !in_bar })
+    v.stack("popup", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Menu(""))
+        // The menu bar stays free, so that one click changes to another menu.
+        v.col("shade", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: if in_bar { BAR_H } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+            v.rect("back", ui.Box { h: .Fill, style: clear }); v.on_click(.Menu("")); v.decorative()
+        }
+        v.col("at", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let box = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.over_srgb(l.t.surface, l.raised, 0.6)), border_w: 1.0, border: .Some(lift(l, l.t.border, 0.08)), radius: 8.0, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.35, clip_children: true, pad: ui.Insets.all(5.0) })
+            v.scroll("list-${s.menu}", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: box }) { mut v =>
+                let what = if in_bar { bar_entries(s, s.menu[4..s.menu.len()].clone()) } else { [] }
+                for i in 0..list.len() {
+                    let on = now is .Some(n) && n == i
+                    let m = if in_bar { let (_, _, a, b) = what[i].clone(); Msg.Do { what: a, at: b } } else if param_of(s.menu) is .Some((owner, pid)) { Msg.Param { owner, id: pid, value: i.to_f64() } } else { Msg.Pick { id: s.menu.clone(), at: i } }
+                    let st = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(8.0, 0.0), bg: .Some(if on { ui.Color.over_srgb(l.t.surface, l.t.accent, 0.3) } else { ui.Color.clear() }), hover_bg: .Some(lift(l, l.t.surface, 0.1)) })
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: st }) { mut v =>
+                        v.on_click(m)
+                        let off = i < notes.len() && notes[i] == "not installed"
+                        if !in_bar { v.stack("c", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 } }) { mut v => if on { icon(mut v, "i", .Check, 14.0, l.t.text) } } }
+                        ink(mut v, "t", list[i], body(), if off { l.t.subtle } else { l.t.text })
+                        if i < notes.len() { if !notes[i].is_empty() { v.space(); ink(mut v, "k", notes[i], small(), l.t.subtle) } }
+                    }
+                }
+            }
+        }
+    }
+}

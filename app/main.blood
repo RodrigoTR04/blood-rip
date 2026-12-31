@@ -31,7 +31,7 @@ fn window(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process
     // A snapshot run draws its frames at once, so the picture has to be there before it starts.
     if args.contains("--headless-render") { for _ in 0..100 { if !s.busy.is_empty() { std.sys.Clock.sleep(std.time.millis(100)); s.collect() } } }
     while r.next(mut s,
-        { s, mut sh => sh.window(ui.app.MAIN, "${if s.p.source.is_empty() { "" } else { "${rip.files.name(s.p.source)} - " }}$TITLE", 1120.0, 780.0); sh.every("tick", std.time.millis(if s.busy.is_empty() && !s.working() { 500 } else { 150 }), .Tick) },
+        { s, mut sh => sh.window_with(ui.app.MAIN, "${if s.p.source.is_empty() { "" } else { "${rip.files.name(s.p.source)} - " }}$TITLE", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1240.0, h: 820.0 }, min: .Some(ui.Size { w: 900.0, h: 600.0 }) } }); sh.every("tick", std.time.millis(if s.busy.is_empty() && !s.working() { 500 } else { 150 }), .Tick) },
         { _, s, mut v => draw(s, mut v) },
         { mut s, move m, mut c => { s.update(m); if s.quit { c.quit() } } }) {
         if !s.uploads.is_empty() { show(mut r, mut s) }

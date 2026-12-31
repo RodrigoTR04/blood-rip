@@ -64,8 +64,8 @@ test "every page draws, and a click on the navigation arrives" {
         let w = ui.Scene.open<Msg>(4096, 1120.0, 780.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-        // Every page has the navigation; go to the jobs from each of them.
-        let jobs = ui.key("root").child("top").child("nav").index(12)
+        // Every page has the sidebar; go to the queue from each of them.
+        let jobs = ui.key("root").child("frame").child("body").child("rail").child("go-Queue")
         w.input_with(mut s, .Activate { id: jobs }, draw) { mut s, move m, move c => if m is .Go(p) { s.page = p }; move c }
         assert s.page == .Jobs
     }
@@ -94,5 +94,51 @@ test "splitting a range" {
         s.frame = 50
         s.act("split-range", 0)
         assert s.p.ranges == [rip.Range { start: 0, end: 49 }, rip.Range { start: 50, end: 199 }]
+    }
+}
+test "lists know their entries and the chosen one" {
+    let s = film()
+    let (encoders, notes, now) = choices(s, "encoder")
+    assert encoders.len() == rip.enc.CATALOG.len() && notes.len() == encoders.len() && now == .Some(0)
+    let (presets, _, chosen) = choices(s, "param:Preset")
+    assert presets.contains("placebo") || presets.contains("Placebo")
+    assert chosen.is_some()
+    let (gone, _, _) = choices(s, "track-profile:7")
+    assert gone.is_empty()
+    for id in ["bar:File", "bar:Scripts", "muxer", "engine", "add-filter", "add-track", "o-profile", "o-cca", "template", "resize", "zoom", "s-finish"] {
+        s.templates = ["a"]
+        s.profiles = rip.script.profiles(s.p.engine)
+        let (list, _, _) = choices(s, id)
+        assert !list.is_empty()
+        s.menu = id.clone()
+        let w = ui.Scene.open<Msg>(4096, 1240.0, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert w.rect_of(ui.key("root").child("popup")).is_some()
+    }
+}
+test "a list stays inside the window" {
+    let (_, below) = place(ui.Rect.new(100.0, 100.0, 80.0, 30.0), 200.0, 300.0, 1000.0, 700.0)
+    assert below == 134.0
+    let (x, above) = place(ui.Rect.new(950.0, 600.0, 40.0, 30.0), 200.0, 300.0, 1000.0, 700.0)
+    assert x == 792.0 && above == 296.0
+    let (_, tight) = place(ui.Rect.new(10.0, 300.0, 40.0, 30.0), 200.0, 600.0, 1000.0, 700.0)
+    assert tight == 92.0
+}
+test "a job that ran and is gone counts as finished" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.SystemProcess } {
+        let s = film()
+        s.dir = "/none"
+        s.jobs = [rip.store.Job { name: "ran", path: "/a", state: "Running" }, rip.store.Job { name: "removed", path: "/b" }]
+        s.read_jobs()
+        assert s.finished == ["ran"] && s.jobs.is_empty()
+    }
+}
+test "a path left over from another field is not opened" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.SystemProcess } {
+        let s = film()
+        s.text("search", "/v/other.mkv")
+        s.act("open-path", 0)
+        assert s.busy.is_empty()
     }
 }
