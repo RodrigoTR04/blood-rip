@@ -116,6 +116,8 @@ pub struct Options {
     pub preferred_subtitles: str = "eng und all"
     /// Profile and number of the audio tracks taken from a new source.
     pub audio_profile: str = "Copy"
+    /// Encoder values for new audio tracks; they belong to `audio_profile`.
+    pub audio_values: Vec<Value> = []
     pub audio_tracks: u64 = 2
     pub take_chapters: bool = true
     pub default_target_folder: str = ""
@@ -213,6 +215,32 @@ pub fn Project.set_filter(mut p: Project, category: str, name: str, script: str)
     p.filters = rest
 }
 
+/// The filter kinds that have a list of their own in the window: category, title, and the word for "no filter".
+pub const KINDS: [(str, str, str); 6] = [("Field", "Deinterlace", "Off"), ("Noise", "Reduce Noise", "Off"), ("Line", "Sharpen and Repair", "Off"), ("Color", "Colour", "Unchanged"), ("Rotation", "Rotate and Flip", "Off"), ("Frame Rate", "Frame Rate", "Same as Source")]
+
+pub fn Project.turned(p: Project) -> bool { for f in p.filters { if f.active && f.category == "Rotation" && (f.name.contains("90") || f.name.contains("270") || f.name == "Left" || f.name == "Right") { return true } }; false }
+
+/// Makes `f` the only active filter of its category; `None` turns the category off. A new one goes where it
+/// works best: interlaced pictures are repaired first, rotation follows the crop, and the rest comes last.
+pub fn Project.use_filter(mut p: Project, category: str, f: Option<Filter>) {
+    let before = p.turned()
+    let first = p.find_filter(category)
+    for i in 0..p.filters.len() { if p.filters[i].category == category { p.filters[i].active = false } }
+    if f is .Some(x) {
+        if first is .Some(i) { p.filters[i] = x.clone(); p.filters[i].active = true }
+        else if category == "Field" { p.set_filter(category, x.name, x.script) }
+        else {
+            let at = p.filters.len()
+            if category == "Rotation" { at = std.num.min(1, p.filters.len()); if p.find_filter("Crop") is .Some(c) { at = c + 1 } }
+            let list: Vec<Filter> = []
+            for i in 0..p.filters.len() { if i == at { list.push(x.clone()) }; list.push(p.filters[i].clone()) }
+            if at >= p.filters.len() { list.push(x.clone()) }
+            p.filters = list
+        }
+    }
+    if p.turned() != before { let w = p.width; p.width = p.height; p.height = w }
+}
+
 /// The picture size after cropping.
 pub fn Project.cropped(p: Project) -> (u64, u64) {
     let v = p.video()
@@ -221,6 +249,9 @@ pub fn Project.cropped(p: Project) -> (u64, u64) {
     let h = p.crop.top + p.crop.bottom
     (if w < v.width { v.width - w } else { 0 }, if h < v.height { v.height - h } else { 0 })
 }
+
+/// The output size when nothing resizes: cropped, and lying on its side when rotated.
+pub fn Project.unscaled(p: Project) -> (u64, u64) { let (w, h) = p.cropped(); if p.turned() { (h, w) } else { (w, h) } }
 
 pub fn Project.out_fps(p: Project) -> f64 { if p.out_fps_den == 0 { 0.0 } else { p.out_fps_num.to_f64() / p.out_fps_den.to_f64() } }
 pub fn Project.out_seconds(p: Project) -> f64 { let f = p.out_fps(); if f == 0.0 { 0.0 } else { p.out_frames.to_f64() / f } }

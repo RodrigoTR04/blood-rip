@@ -43,8 +43,18 @@ build/blood-rip encode film.mkv --encoder x265 --args "--preset slow --crf 20" -
 `ffmpeg`, `ffprobe` and `bash` are required. Encoders, `mkvmerge`, `MP4Box` and the others are used when
 they are installed; Settings, Programs shows what was found. Settings are in `~/.config/blood-rip`.
 
+*Nvidia NVENC*, *Intel Quick Sync*, *AMD and Intel VAAPI* and *AMD AMF* encode H.264, H.265 and AV1 on the graphics
+card with nothing but its driver and ffmpeg. NVEncC, QSVEncC and VCEEncC are
+[separate programs](https://github.com/rigaya/NVEnc) with more options (NVEncC is `nvenc` in the AUR).
+
 NVEncC's colour space conversion, HDR to SDR conversion and some of its scalers also need `libnvrtc.so` and
 the NPP libraries, which come with NVIDIA's CUDA toolkit and not with the driver.
+
+## Presets
+
+*Save as Preset…* on the overview keeps the encoder, format, filters, size, audio and project options under a name. Choosing
+a preset for an open video leaves its crop, cuts, tracks and names alone. Presets are deleted in Settings, Project
+Options, and are files in `~/.config/blood-rip/templates`. On the command line: `encode film.mkv --preset "My Preset"`.
 
 ## Filters
 

@@ -120,9 +120,25 @@ pub fn load_template(dir: str, name: str, tools: rip.tools.Tools) -> rip.Project
     let p: Option<rip.Project> = try load_project("$dir/templates/$name.json")
     match p { .Some(x) => { let c = x.clone(); c.template = name.clone(); c }, .None => built_in(name, tools) }
 }
-/// A project without anything that belongs to one source.
+/// The presets the user made, which are templates that don't come with the program.
+pub fn own(name: str) -> bool { !name.is_empty() && !rip.files.is_one(BUILT_IN, name) }
+pub fn save_template(dir: str, name: str, p: rip.Project) needs { std.sys.Fs } fails { std.sys.IoError } { save_project("$dir/templates/$name.json", as_template(p))? }
+pub fn remove_template(dir: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.remove("$dir/templates/$name.json")? }
+
+/// A project without anything that belongs to one source, but with the choices made for it.
 pub fn as_template(p: rip.Project) -> rip.Project {
     let t = p.clone()
+    t.values = rip.source.own_values(p)
+    // A track that is left out says nothing about the others, unless all are.
+    let heard: Option<u64> = .None
+    let silent = !p.tracks.is_empty()
+    for i in 0..p.tracks.len() { let x = p.tracks[i].profile; if x != "None" { silent = false; if heard.is_none() && x != "Command Line" { heard = .Some(i) } } }
+    if silent { t.opts.audio_profile = "None"; t.opts.audio_values = [] }
+    if heard is .Some(i) { t.opts.audio_profile = p.tracks[i].profile.clone(); t.opts.audio_values = p.tracks[i].values.clone() }
+    if !p.source.is_empty() { t.opts.auto_resize_pixels = if p.filter_on("Resize") { p.width * p.height } else { 0 } }
+    // These name one film's people and files.
+    t.muxer.tags.retain { x => !rip.mux.is_common_tag(x.key) }
+    t.filters.retain { f => f.category != "Subtitle" }
     t.source = ""
     t.source_index = ""
     t.dv_file = ""

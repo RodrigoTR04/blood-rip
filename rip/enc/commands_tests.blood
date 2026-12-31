@@ -246,6 +246,50 @@ test "ffmpeg encodes with NVENC" {
     assert rip.job.encoder_out(p, open("nvenc"), tools()).ends_with(".h264")
     assert rip.job.encoder_out(p, open("nvenc"), rip.tools.Tools {}).ends_with(".mkv")
 }
+test "NVENC is an encoder of its own" {
+    let p = project(.FFmpeg)
+    let e = open("ffnvenc")
+    let s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.starts_with("ffmpeg ") && s.contains("-c:v hevc_nvenc") && s.contains("-cq 24")
+    std.test.assert_eq("ext", out_ext(e, "ffnvenc", ""), "mkv")
+    e.set_sel("Mode", 1)
+    assert !quality_mode(e, "ffnvenc") && passes(e, "ffnvenc").len() == 1
+    s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-b:v ") && !s.contains("-cq")
+    assert import_line(mut e, "ffnvenc", "-c:v av1_nvenc -preset p7").is_empty()
+    s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-c:v av1_nvenc") && s.contains("-preset p7")
+    assert import_line(mut e, "ffnvenc", "-cq 30").is_empty() && quality_mode(e, "ffnvenc")
+    assert cmd(p, e, "ffnvenc", 1, .None).contains("-cq 30")
+    assert import_line(mut e, "ffnvenc", "-qp 21").is_empty()
+    s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-rc constqp") && s.contains("-qp 21") && !s.contains("-cq")
+}
+test "every graphics card encoder has the same three codecs" {
+    for (id, c) in [("ffnvenc", "nvenc"), ("ffqsv", "qsv"), ("ffvaapi", "vaapi"), ("ffamf", "amf")] {
+        let e = open(id)
+        assert e.defs[e.at("Codec")].options == ["H.265", "H.264", "AV1"] && video_codec(e, id, "") == "hevc"
+        assert cmd(project(.FFmpeg), e, id, 1, .None).contains("-c:v hevc_$c")
+        e.set_sel("Codec", 2)
+        assert !rip.mux.holds("ffmpeg | MOV", video_codec(e, id, "")) && rip.mux.holds("ffmpeg | WEBM", video_codec(e, id, ""))
+    }
+    let v = open("ffvaapi")
+    let t = tools()
+    t.set("VAAPI", "/dev/dri/renderD129")
+    assert command(v, "ffvaapi", Request { project: project(.FFmpeg), tools: t, out: "/v/o.mkv" }).contains("-vaapi_device /dev/dri/renderD129")
+}
+test "the driver's NVENC library is found without a path" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let t = rip.tools.Tools {}
+        t.scan("")
+        assert !t.has("NVENC")
+        std.sys.Fs.make_dir_all("/usr/lib/x86_64-linux-gnu") catch { std.sys.IoError { .. } => {} }
+        std.sys.Fs.write_atomic("/usr/lib/x86_64-linux-gnu/libnvidia-encode.so.1", std.bytes.of_str("x").view_of()) catch { std.sys.IoError { .. } => {} }
+        t.scan("")
+        std.test.assert_eq("path", t.path("NVENC"), "/usr/lib/x86_64-linux-gnu/libnvidia-encode.so.1")
+        assert !t.has("NVEncC")
+    }
+}
 test "NVEncC gets values it accepts" {
     let p = project(.FFmpeg)
     let e = open("nvenc")
@@ -261,4 +305,46 @@ test "NVEncC gets values it accepts" {
     e.set_sel("Deinterlacer", 3)
     e.set_sel("DecombBlend", 1)
     assert e.item_args([]).contains("--vpp-decomb blend=on")
+}
+test "graphics card encoders write switches ffmpeg has" {
+    let p = project(.FFmpeg)
+    let q = open("ffqsv")
+    q.set_sel("Codec", 1)
+    let s = cmd(p, q, "ffqsv", 1, .None)
+    assert s.contains("-c:v h264_qsv -global_quality 24") && !s.contains("-vcm") && !s.contains("-look_ahead")
+    for (id, sw) in [("ffvaapi", "-rc_mode CQP -global_quality 120"), ("ffamf", "-qp_i 120 -qp_p 120")] {
+        let e = open(id)
+        e.set_sel("Codec", 2)
+        assert cmd(p, e, id, 1, .None).contains(sw)
+    }
+    let v = open("ffvaapi")
+    assert import_line(mut v, "ffvaapi", "-rc_mode CQP -qp 30").is_empty() && v.num("Quality") == 30.0
+    assert import_line(mut v, "ffvaapi", "-rc_mode VBR").len() == 1
+    v.set_str("Custom", "-rc_mode VBR -b:v 2M")
+    assert !cmd(p, v, "ffvaapi", 1, .None).contains("CQP")
+}
+test "NVENC's rate control and mode agree" {
+    let p = project(.FFmpeg)
+    let e = open("ffnvenc")
+    assert import_line(mut e, "ffnvenc", "-qp 21 -cq 30").is_empty()
+    let s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-cq 30") && !s.contains("constqp")
+    assert import_line(mut e, "ffnvenc", "-rc cbr").is_empty()
+    s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-rc cbr") && s.contains("-b:v ") && !s.contains("-cq")
+    e.set_sel("Mode", 0)
+    change(mut e, "ffnvenc", "Mode")
+    s = cmd(p, e, "ffnvenc", 1, .None)
+    assert s.contains("-cq 30") && !s.contains("-rc ")
+}
+test "a named bitrate is used" {
+    for id in ["x264", "x265", "vvenc", "svtav1", "ffmpeg", "ffnvenc", "ffqsv", "ffvaapi", "ffamf"] {
+        let e = open(id)
+        use_bitrate(mut e, id)
+        assert !quality_mode(e, id)
+        let p = project(.FFmpeg)
+        p.bitrate = 1234
+        if e.has(bitrate_param(id)) { e.set_num(bitrate_param(id), 1234.0) }
+        std.test.assert_eq(id, "${cmd(p, e, id, 1, .None).contains("1234")}", "true")
+    }
 }

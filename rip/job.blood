@@ -290,7 +290,7 @@ pub fn process(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings) n
     if p.encoder == "copy" { p.ranges = [] }
     let out = encoder_out(p, e, s.tools)
     let muxed = p.muxer.name != "No Muxing"
-    let chunks = if p.encoder == "copy" || p.encoder == "command" || p.encoder == "ffmpeg" { [] } else { rip.enc.split(e, p.out_frames) }
+    let chunks = if p.encoder == "copy" || p.encoder == "command" || p.encoder == "ffmpeg" || rip.enc.is_gpu(p.encoder) { [] } else { rip.enc.split(e, p.out_frames) }
     let videos: Vec<str> = []
     if chunks.is_empty() { videos.push(out.clone()) } else { for k in chunks { videos.push("${rip.files.stem(out)}${k.name}.${rip.files.ext(out)}") } }
     let work: Vec<Work> = []

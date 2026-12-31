@@ -2,9 +2,13 @@
 namespace rip.enc
 
 /// `(id, title, tool)`. `copy` keeps the source video and `command` runs the user's own commands.
-pub const CATALOG: [(str, str, str); 16] = [
+pub const CATALOG: [(str, str, str); 20] = [
     ("x264", "x264", "x264"),
     ("x265", "x265", "x265"),
+    ("ffnvenc", "Nvidia NVENC", "NVENC"),
+    ("ffqsv", "Intel Quick Sync", "Quick Sync"),
+    ("ffvaapi", "AMD and Intel VAAPI", "VAAPI"),
+    ("ffamf", "AMD AMF", "AMF"),
     ("svtav1", "SVT-AV1", "SvtAv1EncApp"),
     ("svtav1_essential", "SVT-AV1-Essential", "SvtAv1EncApp-Essential"),
     ("svtav1_hdr", "SVT-AV1-HDR", "SvtAv1EncApp-HDR"),
@@ -24,6 +28,8 @@ pub const CATALOG: [(str, str, str); 16] = [
 pub fn title(id: str) -> str { for (i, t, _) in CATALOG { if i == id { return t.clone() } }; id.clone() }
 pub fn tool(id: str) -> str { for (i, _, t) in CATALOG { if i == id { return t.clone() } }; id.clone() }
 pub fn exists(id: str) -> bool { for (i, _, _) in CATALOG { if i == id { return true } }; false }
+/// The graphics cards' encoders that run through ffmpeg.
+pub fn is_gpu(id: str) -> bool { id == "ffnvenc" || id == "ffqsv" || id == "ffvaapi" || id == "ffamf" }
 fn is_svt(id: str) -> bool { id.starts_with("svtav1") }
 fn is_rigaya(id: str) -> bool { id == "nvenc" || id == "qsvenc" || id == "vceenc" }
 
@@ -42,7 +48,7 @@ pub fn open(id: str) -> Params {
         "svtav1_psyex" => rip.enc.svtav1_psyex.defs(), "svtav1_tritium" => rip.enc.svtav1_tritium.defs()
         "aom" => rip.enc.aom.defs(), "rav1e" => rip.enc.rav1e.defs(), "vvenc" => rip.enc.vvenc.defs()
         "nvenc" => rip.enc.nvenc.defs(), "qsvenc" => rip.enc.qsvenc.defs(), "vceenc" => rip.enc.vceenc.defs()
-        "ffmpeg" => rip.enc.ffmpeg.defs(), "command" => command_defs(), _ => []
+        "ffmpeg" => rip.enc.ffmpeg.defs(), "ffnvenc" | "ffqsv" | "ffvaapi" | "ffamf" => rip.enc.ffmpeg.gpu_defs(id[2..id.len()].clone()), "command" => command_defs(), _ => []
     }
     let p = Params.new("${title(id)} Options", if id == "aom" { "=" } else { " " }, defs)
     refresh_defaults(mut p, id)
@@ -108,7 +114,7 @@ pub fn quality_mode(p: Params, id: str) -> bool {
         "nvenc" => p.sel("Mode") < 2
         "vceenc" => p.sel("Mode") == 0
         "qsvenc" => { let m = p.value_text("Mode"); m == "cqp" || m == "icq" || m == "la-icq" }
-        "ffmpeg" => !p.visible("Mode") || p.sel("Mode") == 0
+        "ffmpeg" | "ffnvenc" | "ffqsv" | "ffvaapi" | "ffamf" => !p.visible("Mode") || p.sel("Mode") == 0
         "copy" | "command" => true
         _ => is_svt(id) && p.sel("RateControlMode") == 0
     }
@@ -118,6 +124,19 @@ pub fn quality_mode(p: Params, id: str) -> bool {
 pub fn bitrate_param(id: str) -> str { match id { "svtav1" | "svtav1_essential" | "svtav1_hdr" | "svtav1_psyex" | "svtav1_tritium" | "aom" | "vvenc" => "TargetBitrate", _ => "Bitrate" } }
 
 pub fn chunks(p: Params) -> u64 { if p.has("Chunks") { std.num.max(p.num("Chunks"), 1.0).to_u64() } else { 1 } }
+
+/// What the video is encoded to: `h264`, `hevc`, `av1`, `vvc`, ffmpeg's name for others, or empty when unknown.
+pub fn video_codec(p: Params, id: str, source: str) -> str {
+    match id {
+        "x264" => "h264", "x265" => "hevc", "vvenc" => "vvc", "aom" | "rav1e" => "av1", "copy" => source.clone(), "command" => ""
+        _ => if is_svt(id) { "av1" } else {
+            let c = p.value_text("Codec")
+            if c.contains("264") { "h264" } else if c.contains("265") || c.contains("hevc") { "hevc" } else if c.contains("av1") { "av1" }
+            else { match c { "libvpx" => "vp8", "libvpx-vp9" => "vp9", "libxvid" => "mpeg4", "libtheora" => "theora", "prores_ks" => "prores", _ => c } }
+        }
+    }
+}
+pub fn codec_title(c: str) -> str { match c { "h264" => "H.264", "hevc" => "H.265", "vvc" => "H.266", _ => std.text.ascii_upper_str(c) } }
 
 /// The extension of the encoder's output.
 pub fn out_ext(p: Params, id: str, muxer: str) -> str {
@@ -129,7 +148,7 @@ pub fn out_ext(p: Params, id: str, muxer: str) -> str {
         "aom" => if p.on("OutputIvf") { "ivf" } else if p.on("OutputObu") { "obu" } else { "webm" }
         "nvenc" | "qsvenc" | "vceenc" => match p.value_text("Codec") { "h264" => "h264", "h265" | "hevc" => "hevc", "mpeg2" => "m2v", _ => { let e = rip.mux.ext(muxer); if e.is_empty() { "mkv" } else { e } } }
         // Matroska keeps timestamps, which raw streams lose.
-        "ffmpeg" => match p.value_text("Codec") { "libxvid" | "mpeg4" => "avi", "prores" | "prores_ks" | "r210" | "v210" => "mov", "libtheora" => "ogg", "libvpx" | "libvpx-vp9" => "webm", _ => "mkv" }
+        "ffmpeg" | "ffnvenc" | "ffqsv" | "ffvaapi" | "ffamf" => match p.value_text("Codec") { "libxvid" | "mpeg4" => "avi", "prores" | "prores_ks" | "r210" | "v210" => "mov", "libtheora" => "ogg", "libvpx" | "libvpx-vp9" => "webm", _ => "mkv" }
         "command" => p.str("Ext")
         _ => if is_svt(id) { if p.has("WebM") && p.sel("WebM") == 1 { "webm" } else { "ivf" } } else { "mkv" }
     }
@@ -334,7 +353,7 @@ pub fn command(input: Params, id: str, r: Request) -> str {
             "$s$args"
         }
         "nvenc" | "qsvenc" | "vceenc" => rigaya(p, id, r, decoder, hw, head, exe, args, to)
-        "ffmpeg" => ffmpeg(p, r, decoder, args, to)
+        "ffmpeg" | "ffnvenc" | "ffqsv" | "ffvaapi" | "ffamf" => ffmpeg(p, r, decoder, args, to)
         "command" => p.str("Custom")
         "copy" => "${t(r, "ffmpeg")} -y -hide_banner -i ${esc(r.project.source)} -map 0:v:0 -an -sn -dn -c:v copy $to"
         _ => {
@@ -431,7 +450,9 @@ fn ffmpeg(p: Params, r: Request, decoder: str, args: str, to: str) -> str {
     let pr = r.project
     let codec = p.value_text("Codec")
     let vaapi = codec.ends_with("_vaapi")
-    let device = if vaapi { " -vaapi_device /dev/dri/renderD128" } else { "" }
+    // A computer can have several graphics cards; this is the one the search found.
+    let node = r.tools.path("VAAPI")
+    let device = if vaapi { " -vaapi_device ${if node.starts_with("/") { esc(node) } else { "/dev/dri/renderD128" }}" } else { "" }
     let head = "${t(r, "ffmpeg")} -y -hide_banner$device"
     let vf: Vec<str> = []
     let src = "-i ${esc(pr.source)}"
@@ -456,7 +477,7 @@ fn ffmpeg(p: Params, r: Request, decoder: str, args: str, to: str) -> str {
             if pr.filter_on("Resize") { vf.push("scale=${pr.width}:${pr.height}") }
         }
         // Pictures can stay on the GPU when nothing but NVENC needs them.
-        let stay = codec.ends_with("_nvenc") && vf.is_empty()
+        let stay = codec.ends_with("_nvenc") && vf.is_empty() && !args.contains("-pix_fmt")
         if decoder == "cuda" && stay && deep { vf.push("scale_cuda=format=yuv420p"); deep = false }
         let api = match decoder { "qsv" => " -hwaccel qsv", "dxva2" => if std.os.windows() { " -hwaccel dxva2" } else { " -hwaccel vaapi" }, "cuda" => if stay { " -hwaccel cuda -hwaccel_output_format cuda" } else { " -hwaccel cuda" }, _ => "" }
         s = "$head$api $src -map 0:v:0"

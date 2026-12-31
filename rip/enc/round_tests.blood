@@ -17,7 +17,7 @@ test "a pasted command line gives the same command line" {
         for i in 0..base.defs.len() {
             let pid = base.defs[i].id.clone()
             // Values that only make sense together with others.
-            let skip: Vec<str> = ["svtav1_essential SpeedLow", "svtav1_essential SpeedHigh", "rav1e Mode", "qsvenc Mode", "ffmpeg Codec", "ffmpeg Quality"]
+            let skip: Vec<str> = ["svtav1_essential SpeedLow", "svtav1_essential SpeedHigh", "rav1e Mode", "qsvenc Mode", "ffmpeg Codec", "ffmpeg Quality", "ffnvenc Mode", "ffqsv Mode", "ffvaapi Mode", "ffamf Mode"]
             if skip.contains("$id $pid") { continue }
             let many = if base.defs[i].kind == .Opt { base.defs[i].options.len() } else { 1 }
             for k in 0..many {

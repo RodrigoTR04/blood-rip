@@ -98,7 +98,7 @@ fn rail(mut v: ui.View<Msg>, l: Look, s: State) {
             let n: u64 = 0
             for x in p.subtitles { if x.enabled { n += 1 } }
             step(mut v, l, s, .Subtitles, "Subtitles", if n == 0 { "None" } else { count(n, "track") }, .Caption)
-            step(mut v, l, s, .Container, "Container", p.muxer.name, .Package)
+            step(mut v, l, s, .Container, "Format", rip.mux.format_title(p.muxer.name), .Package)
         }
         rule(mut v, l, "r1")
         let left: u64 = 0
@@ -208,21 +208,48 @@ fn choices(s: State, id: str) -> (Vec<str>, Vec<str>, Option<u64>) {
         if owner == .Audio && s.track >= p.tracks.len() { return ([], [], .None) }
         let e = if owner == .Video { rip.source.params(p) } else { rip.audio.params_of(p.tracks[s.track]) }
         if !e.has(pid) { return ([], [], .None) }
-        return (e.defs[e.at(pid)].options.clone(), [], .Some(e.num(pid).to_u64()))
+        let list = e.defs[e.at(pid)].options.clone()
+        let now = e.num(pid).to_u64()
+        // The graphics cards are encoders of their own. Older projects can still have one chosen here.
+        if owner == .Video && p.encoder == "ffmpeg" && pid == "Codec" { for i in 0..list.len() { if i != now && list[i].contains(" | ") && !list[i].starts_with("VP ") { list[i] = "" } } }
+        return (list, [], .Some(now))
     }
     match name {
         "encoder" => {
             let list: Vec<str> = []
             let notes: Vec<str> = []
             let now: Option<u64> = .None
-            for (k, t, tool) in rip.enc.CATALOG { if k == p.encoder { now = .Some(list.len()) }; list.push(t.clone()); notes.push(missing(s.set.tools.has(tool))) }
+            for (k, t, tool) in rip.enc.CATALOG { if k == p.encoder { now = .Some(list.len()) }; list.push(t.clone()); notes.push(if rip.enc.is_gpu(k) && !s.set.tools.has(tool) { "not found" } else { missing(s.set.tools.has(tool)) }) }
             (list, notes, now)
         }
-        "muxer" => {
+        "format" => {
+            let list: Vec<str> = []
+            let notes: Vec<str> = []
+            let e = rip.source.params(p)
+            let codec = rip.enc.video_codec(e, p.encoder, p.video().codec)
+            for i in 0..rip.mux.FORMATS.len() {
+                let (_, t, _) = rip.mux.FORMATS[i]
+                let n = rip.mux.pick(i, rip.enc.out_ext(e, p.encoder, p.muxer.name), s.set.tools)
+                list.push(t.clone())
+                notes.push(if !rip.mux.holds(n, codec) { "not for ${rip.enc.codec_title(codec)}" } else { missing(s.set.tools.has(rip.mux.tool(n))) })
+            }
+            (list, notes, .Some(rip.mux.format_of(p.muxer.name)))
+        }
+        "writer" => {
+            let list = rip.mux.writers(rip.mux.format_of(p.muxer.name))
             let notes: Vec<str> = []
             let now: Option<u64> = .None
-            for i in 0..rip.mux.NAMES.len() { let n = rip.mux.NAMES[i]; if n == p.muxer.name { now = .Some(i) }; notes.push(missing(s.set.tools.has(rip.mux.tool(n)))) }
-            (names(rip.mux.NAMES), notes, now)
+            for i in 0..list.len() { if list[i] == p.muxer.name { now = .Some(i) }; notes.push(missing(s.set.tools.has(rip.mux.tool(list[i])))); list[i] = rip.mux.tool(list[i]) }
+            (list, notes, now)
+        }
+        "kind" => {
+            let (c, _, off) = rip.KINDS[std.num.min(at, rip.KINDS.len() - 1)]
+            let list: Vec<str> = [off.clone()]
+            for f in kind_filters(s, c) { list.push(f.name.clone()) }
+            let name = kind_name(s, at)
+            let now: Option<u64> = .None
+            for i in 0..list.len() { if list[i] == name { now = .Some(i) } }
+            (list, [], now)
         }
         "saved-encoder" => { let list: Vec<str> = []; for x in s.set.encoders { list.push(x.name.clone()) }; (list, [], .None) }
         "engine" => same(["FFmpeg", "VapourSynth", "AviSynth+"], p.engine.name())
@@ -232,7 +259,7 @@ fn choices(s: State, id: str) -> (Vec<str>, Vec<str>, Option<u64>) {
         "track-profile" => if at < p.tracks.len() { same(names(rip.audio.PROFILES), p.tracks[at].profile) } else { ([], [], .None) }
         "o-profile" => same(names(rip.audio.PROFILES), p.opts.audio_profile)
         "o-cca" => (["File size", "Picture size", "Nothing"], [], .None)
-        "template" => same(s.templates, p.template)
+        "template" => { let (list, _, now) = same(s.templates, p.template); let notes: Vec<str> = []; for t in list { notes.push(if rip.store.own(t) { "yours" } else { "" }) }; (list, notes, now) }
         "resize" => (["480p", "720p", "1080p", "1440p", "2160p"], [], .None)
         "chapter" => { let list: Vec<str> = []; let when: Vec<str> = []; for q in p.media.chapters { list.push(q.title.clone()); when.push(rip.calc.clock(q.start)) }; (list, when, .None) }
         "zoom" => same(["1x", "2x", "4x", "8x"], "${s.zoom}x")
@@ -242,6 +269,15 @@ fn choices(s: State, id: str) -> (Vec<str>, Vec<str>, Option<u64>) {
         _ => ([], [], .None)
     }
 }
+fn kind_filters(s: State, category: str) -> Vec<rip.Filter> { let o: Vec<rip.Filter> = []; for f in s.profiles { if f.category == category { o.push(f.clone()) } }; o }
+/// The active filter of a kind in [[rip.KINDS]].
+fn kind_name(s: State, at: u64) -> str {
+    let (c, _, off) = rip.KINDS[std.num.min(at, rip.KINDS.len() - 1)]
+    for f in s.p.filters { if f.active && f.category == c { return f.name.clone() } }
+    off.clone()
+}
+/// A second line that explains each entry, for the lists that have one.
+fn abouts(id: str) -> Vec<str> { let o: Vec<str> = []; if id == "format" { for (_, _, a) in rip.mux.FORMATS { o.push(a.clone()) } }; o }
 /// `param:Preset` -> `(Video, Preset)`.
 fn param_of(id: str) -> Option<(Owner, str)> {
     if id.starts_with("param:") { .Some((.Video, id[6..id.len()].clone())) } else if id.starts_with("aparam:") { .Some((.Audio, id[7..id.len()].clone())) } else { .None }
@@ -273,9 +309,14 @@ fn popup(mut v: ui.View<Msg>, l: Look, s: State) {
     let vw = v.width()
     let vh = v.height()
     let widest: f32 = 0.0
+    let about = abouts(s.menu)
+    let each: f32 = if about.is_empty() { 30.0 } else { 46.0 }
+    let shown: u64 = 0
+    for t in list { if !t.is_empty() { shown += 1 } }
+    for i in 0..about.len() { widest = std.num.max(widest, v.measure_text(about[i], small()) + if i < notes.len() && !notes[i].is_empty() { v.measure_text(notes[i], small()) + 28.0 } else { 0.0 }) }
     for i in 0..list.len() { widest = std.num.max(widest, v.measure_text(list[i], body()) + if i < notes.len() && !notes[i].is_empty() { v.measure_text(notes[i], small()) + 28.0 } else { 0.0 }) }
     let w = std.num.min(std.num.max(widest + 60.0, std.num.max(s.anchor.w, if in_bar { 230.0 } else { 120.0 })), vw - 16.0)
-    let h = std.num.min(std.num.min(list.len().to_f32() * 30.0 + 12.0, if in_bar { 640.0 } else { 432.0 }), vh - 16.0)
+    let h = std.num.min(std.num.min(shown.to_f32() * each + 12.0, if in_bar { 640.0 } else { 432.0 }), vh - 16.0)
     let (x, y) = place(s.anchor, w, h, vw, vh)
     let over = v.style(ui.Style { overlay: true, blocks_input: !in_bar })
     v.stack("popup", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
@@ -290,14 +331,17 @@ fn popup(mut v: ui.View<Msg>, l: Look, s: State) {
             v.scroll("list-${s.menu}", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: box }) { mut v =>
                 let what = if in_bar { bar_entries(s, s.menu[4..s.menu.len()].clone()) } else { [] }
                 for i in 0..list.len() {
+                    // An entry without a text is hidden, and keeps the numbers of the others.
+                    if list[i].is_empty() { continue }
                     let on = now is .Some(n) && n == i
                     let m = if in_bar { let (_, _, a, b) = what[i].clone(); Msg.Do { what: a, at: b } } else if param_of(s.menu) is .Some((owner, pid)) { Msg.Param { owner, id: pid, value: i.to_f64() } } else { Msg.Pick { id: s.menu.clone(), at: i } }
                     let st = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(8.0, 0.0), bg: .Some(if on { ui.Color.over_srgb(l.t.surface, l.t.accent, 0.3) } else { ui.Color.clear() }), hover_bg: .Some(lift(l, l.t.surface, 0.1)) })
-                    v.row_ix(i, ui.Box { h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: st }) { mut v =>
+                    v.row_ix(i, ui.Box { h: .Fixed { pt: each }, gap: 8.0, align: .Center, style: st }) { mut v =>
                         v.on_click(m)
-                        let off = i < notes.len() && notes[i] == "not installed"
+                        let off = i < notes.len() && notes[i].starts_with("not ")
                         if !in_bar { v.stack("c", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 } }) { mut v => if on { icon(mut v, "i", .Check, 14.0, l.t.text) } } }
-                        ink(mut v, "t", list[i], body(), if off { l.t.subtle } else { l.t.text })
+                        if i < about.len() { v.col("ta", ui.Box { w: .Hug, gap: 1.0 }) { mut v => ink(mut v, "t", list[i], strong(), if off { l.t.subtle } else { l.t.text }); ink(mut v, "a", about[i], small(), if off { l.t.subtle } else { l.t.muted }) } }
+                        else { ink(mut v, "t", list[i], body(), if off { l.t.subtle } else { l.t.text }) }
                         if i < notes.len() { if !notes[i].is_empty() { v.space(); ink(mut v, "k", notes[i], small(), l.t.subtle) } }
                     }
                 }

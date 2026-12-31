@@ -32,7 +32,7 @@ pub fn check(p: rip.Project, e: rip.enc.Params, tools: rip.tools.Tools, target_e
     if !p.script_error.is_empty() { tip(mut l, true, "Filter script error", p.script_error, .Filters) }
     if p.filters.is_empty() || !p.filters[0].active || p.filters[0].category != "Source" { tip(mut l, true, "Filter setup", "The first filter must be in the category Source.", .Filters) }
     let tool = rip.enc.tool(p.encoder)
-    if !tools.has(tool) { tip(mut l, true, "Encoder missing", "${rip.enc.title(p.encoder)} needs $tool, which is not installed.", .Tools) }
+    if !tools.has(tool) { tip(mut l, true, "Encoder missing", if rip.enc.is_gpu(p.encoder) { match p.encoder { "ffnvenc" => "Nvidia NVENC needs an NVIDIA graphics card and the driver's library libnvidia-encode.so.1, which was not found.", "ffqsv" => "Intel Quick Sync needs an Intel graphics card, which was not found.", "ffamf" => "AMD AMF needs the driver's library libamfrt64.so.1, which was not found. AMD cards also work with VAAPI.", _ => "VAAPI needs an AMD or Intel graphics card, which was not found." } } else { "${rip.enc.title(p.encoder)} needs $tool, which is not installed." }, .Tools) }
     let mt = rip.mux.tool(p.muxer.name)
     if !tools.has(mt) { tip(mut l, true, "Container tool missing", "${p.muxer.name} needs $mt, which is not installed. An ffmpeg container works without it.", .Container) }
     if p.engine == .VapourSynth && !tools.has("vspipe") { tip(mut l, true, "VapourSynth missing", "VapourSynth scripts need vspipe, which is not installed.", .Tools) }
@@ -43,6 +43,9 @@ pub fn check(p: rip.Project, e: rip.enc.Params, tools: rip.tools.Tools, target_e
     if !want.is_empty() && rip.files.ext(p.target) != want { tip(mut l, true, "Invalid file type", "The container needs $want as the target's file type.", .Target) }
     let out = rip.enc.out_ext(e, p.encoder, p.muxer.name)
     if !rip.mux.takes(p.muxer.name, out) { tip(mut l, true, "Encoder and container don't fit", "The encoder writes $out, but ${p.muxer.name} takes only: ${rip.mux.inputs(p.muxer.name)}.", .Container) }
+
+    let codec = rip.enc.video_codec(e, p.encoder, p.video().codec)
+    if !rip.mux.holds(p.muxer.name, codec) { tip(mut l, true, "Codec and format don't fit", "${rip.mux.format_title(p.muxer.name)} can't hold ${rip.enc.codec_title(codec)} video. Choose another codec or format.", .Encoder) }
 
     if rip.mux.needs_times(p.muxer.name, out) && rip.mux.timer(out, tools).is_empty() && !rip.job.writes_mkv(p.encoder) { tip(mut l, true, "Container tool missing", "${p.muxer.name} can't store raw $out by itself. Install ${if out == "vvc" { "MP4Box" } else { "mkvmerge or MP4Box" }}.", .Tools) }
 

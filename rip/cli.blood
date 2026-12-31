@@ -28,7 +28,7 @@ const HELP: str = r##"blood-rip: video encoding front end
 
 OPTIONS
   -o FILE              target file
-  --template NAME      start from this template
+  --preset NAME        start from this preset; see `templates`
   --encoder ID         see `encoders`
   --args "SWITCHES"    encoder switches, as in "--preset 6 --crf 28"
   --bitrate KBIT       video bitrate
@@ -55,7 +55,7 @@ fn parse(args: Vec<str>) -> Result<Args, str> {
         if w == "--yes" { a.yes = true; continue }
         if w == "--merge" { a.merge = true; continue }
         if !w.starts_with("-") || w.len() < 2 { a.files.push(w); continue }
-        let known: Vec<str> = ["-o", "--template", "--encoder", "--args", "--bitrate", "--size", "--muxer", "--audio", "--crop", "--resize", "--cut", "--filter", "--playlist"]
+        let known: Vec<str> = ["-o", "--template", "--preset", "--encoder", "--args", "--bitrate", "--size", "--muxer", "--audio", "--crop", "--resize", "--cut", "--filter", "--playlist"]
         if !known.contains(w) { return .Err("Unknown option $w.") }
         if i >= args.len() { return .Err("$w needs a value.") }
         a.opts.push((w, args[i].clone()))
@@ -82,13 +82,13 @@ pub fn settings(dir: str) -> rip.store.Settings needs { std.sys.Fs, std.sys.Env 
 
 fn make(a: Args, dir: str, s: rip.store.Settings) -> Result<rip.Project, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
     let name = s.template.clone()
-    for (k, v) in a.opts { if k == "--template" { name = v.clone() } }
+    for (k, v) in a.opts { if k == "--template" || k == "--preset" { name = v.clone(); if !rip.store.templates(dir).contains(v) { return .Err("There is no preset $v. See `templates`.") } } }
     let base = rip.store.load_template(dir, name, s.tools)
     for (k, v) in a.opts {
         match k.clone() {
             "--encoder" => { if !rip.enc.exists(v) { return .Err("There is no encoder $v. See `encoders`.") }; base.encoder = v.clone(); base.values = [] }
             "--muxer" => { if !rip.files.is_one(rip.mux.NAMES, v) { return .Err("There is no container $v.") }; base.muxer.name = v.clone() }
-            "--audio" => { if !rip.files.is_one(rip.audio.PROFILES, v) { return .Err("There is no audio profile $v.") }; base.opts.audio_profile = v.clone() }
+            "--audio" => { if !rip.files.is_one(rip.audio.PROFILES, v) { return .Err("There is no audio profile $v.") }; base.opts.audio_profile = v.clone(); base.opts.audio_values = [] }
             "--crop" => base.opts.auto_crop = false
             _ => {}
         }
@@ -127,7 +127,7 @@ fn make(a: Args, dir: str, s: rip.store.Settings) -> Result<rip.Project, str> ne
                 let bad = rip.source.import(mut p, v)
                 if !bad.is_empty() { return .Err("${rip.enc.title(p.encoder)} has no ${std.text.join(bad, ", ")}.") }
             }
-            "--bitrate" | "--size" => { let set = s.clone(); if rip.commands.run(mut p, mut set, if k == "--size" { "set-size" } else { "set-bitrate" }, [v.clone()]) is .Some(why) { return .Err(why.clone()) } }
+            "--bitrate" | "--size" => { let e = rip.source.params(p); rip.enc.use_bitrate(mut e, p.encoder); rip.source.store_params(mut p, e); let set = s.clone(); if rip.commands.run(mut p, mut set, if k == "--size" { "set-size" } else { "set-bitrate" }, [v.clone()]) is .Some(why) { return .Err(why.clone()) } }
             "--crop" => { let c = nums(v, ","); if c.len() != 4 { return .Err("--crop needs four numbers.") }; rip.source.apply_crop(mut p, rip.Crop { left: c[0], top: c[1], right: c[2], bottom: c[3] }) }
             "--resize" => { let c = nums(v, "x"); if c.len() != 2 { return .Err("--resize needs WxH.") }; rip.source.turn_on(mut p, "Resize"); p.width = c[0]; p.height = c[1] }
             "--cut" => for part in v.split(",") { let c = nums(part, "-"); if c.len() != 2 || c[1] < c[0] { return .Err("--cut needs ranges such as 100-200.") }; p.ranges.push(rip.Range { start: c[0], end: c[1] }) }

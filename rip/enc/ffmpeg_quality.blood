@@ -8,9 +8,12 @@ fn get_quality_args(p: rip.enc.Params) -> str {
         "libvpx" | "libvpx-vp9" | "libaom-av1" => "-crf $q -b:v 0"
         "libx264" | "libx265" | "libsvtav1" => "-crf $q"
         "h264_nvenc" | "hevc_nvenc" | "av1_nvenc" => if p.option_text("h264_nvenc_rc") == "Constqp" { "-qp $q" } else { "-cq $q" }
-        "h264_amf" | "av1_amf" => "-rc cqp -qp_i $q -qp_p $q -qp_b $q"
+        // These two count to 255 instead of 51.
+        "av1_vaapi" => "-rc_mode CQP -global_quality ${rip.enc.fmt_int(p.num("Quality") * 5.0)}"
+        "av1_amf" => { let x = rip.enc.fmt_int(p.num("Quality") * 5.0); "-rc cqp -qp_i $x -qp_p $x -qp_b $x" }
+        "h264_amf" => "-rc cqp -qp_i $q -qp_p $q -qp_b $q"
         "hevc_amf" => "-rc cqp -qp_i $q -qp_p $q"
-        "h264_vaapi" | "hevc_vaapi" | "av1_vaapi" => "-rc_mode CQP -qp $q"
+        "h264_vaapi" | "hevc_vaapi" => "-rc_mode CQP -qp $q"
         "h264_qsv" | "hevc_qsv" | "av1_qsv" => "-global_quality $q"
         _ => "-q:v $q"
     }
