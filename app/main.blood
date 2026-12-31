@@ -19,7 +19,7 @@ fn window(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process
         if is_project(args[i]) { file = args[i].clone() }
         if args[i] == "--page" && i + 1 < args.len() { for (p, n) in PAGES { if n == args[i + 1] { page = p } } }
     }
-    let s = State.start(rip.store.config_dir(), std.sys.Process.self_path() ?? "blood-rip", file)
+    let s = State.start(rip.store.config_dir(), rip.store.program(std.sys.Process.self_path() ?? "blood-rip", std.sys.Env.var("APPDIR") ?? "", std.sys.Env.var("APPIMAGE") ?? ""), file)
     s.pid = std.sys.Process.pid()
     if !file.is_empty() { s.show_frame() }
     s.page = page

@@ -17,6 +17,19 @@ BLOOD_CC="$PWD/tools/wgpu-clang" blood test rip app
 
 The window looks for `libwgpu_native.so` in this folder's `.deps`, so keep that folder where it is.
 
+## Release
+
+`packaging/release-appimage.sh` builds `dist/blood-rip-VERSION-x86_64.AppImage` and its SHA-256 checksum from the
+current commit; uncommitted changes are left out. Unless the commit has the tag `vVERSION`, its hash is part of
+the file name. The version is `VERSION` in `rip/rip.blood`. The script publishes nothing. For a release:
+
+```sh
+git tag v0.1.0 && packaging/release-appimage.sh
+git push origin v0.1.0 && gh release create v0.1.0 dist/blood-rip-0.1.0-x86_64.AppImage*
+```
+
+The AppImage is the window and the command line in one file. It uses the encoders and tools of the system it runs on.
+
 ## Use
 
 `build/blood-rip` opens the window, and `build/blood-rip help` lists the commands. For example:

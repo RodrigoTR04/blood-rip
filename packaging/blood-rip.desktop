@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Blood Rip
+GenericName=Video Encoder
+Comment=Encode, cut and convert videos
+Exec=blood-rip
+Icon=blood-rip
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=Video;Encode;Convert;Transcode;HDR;Blu-ray;

@@ -195,3 +195,8 @@ pub fn move_job(dir: str, path: str, up: bool) needs { std.sys.Fs } fails { std.
         }
     }?
 }
+
+/// How to start this program again. An AppImage's files vanish when its window closes, while a job
+/// may go on, so the AppImage itself has to be started. The variables can also come from another
+/// AppImage that started this program; then they don't fit `me`.
+pub fn program(me: str, appdir: str, appimage: str) -> str { if !appdir.is_empty() && !appimage.is_empty() && me.starts_with("$appdir/") { appimage.clone() } else { me.clone() } }

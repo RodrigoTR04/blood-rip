@@ -118,3 +118,9 @@ test "audio commands" {
     let (g, _) = rip.audio.parse_analysis("[Parsed_volumedetect_0 @ 0x1] max_volume: -13.4 dB\n")
     assert g == 13.4
 }
+
+test "an AppImage starts itself, not its mounted files" {
+    std.test.assert_eq("own", rip.store.program("/tmp/.mount_a/usr/bin/blood-rip", "/tmp/.mount_a", "/home/u/b.AppImage"), "/home/u/b.AppImage")
+    std.test.assert_eq("other", rip.store.program("/usr/bin/blood-rip", "/tmp/.mount_a", "/home/u/other.AppImage"), "/usr/bin/blood-rip")
+    std.test.assert_eq("none", rip.store.program("/usr/bin/blood-rip", "", ""), "/usr/bin/blood-rip")
+}
