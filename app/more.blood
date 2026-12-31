@@ -94,9 +94,19 @@ fn settings_page(mut v: ui.View<Msg>, l: Look, s: State) {
 
 fn options_page(mut v: ui.View<Msg>, l: Look, s: State) {
     let o = s.p.opts
-    card(mut v, l, "tpl", "Template") { mut v =>
-        dim(mut v, l, "h", "These options belong to the open project. Save them as a template to use them, the encoder and the filters for other videos.")
-        v.row("r", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "template-name", "Name of the template", "", .Fixed { pt: 260.0 }); enter(mut v, "save-template"); go(mut v, l, "tpl", "Save as Template", "save-template", 0) }
+    card(mut v, l, "tpl", "My Presets") { mut v =>
+        dim(mut v, l, "h", "A preset keeps the encoder, format, filters, size, audio and the options on this page, so you can use them for other videos.")
+        for i in 0..s.templates.len() {
+            let n = s.templates[i]
+            if !rip.store.own(n) { continue }
+            v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                txt(mut v, l, "n", n)
+                if n == s.set.template { chip(mut v, l, "c", "For new videos", l.info) }
+                v.space()
+                push(mut v, l, "x", if s.sure == n { "Really Delete?" } else { "Delete" }, if s.sure == n { .Danger } else { .Ghost }, false, 30.0, .Do { what: "preset-del", at: i })
+            }
+        }
+        v.row("r", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "template-name", "Name of the new preset", "", .Fixed { pt: 260.0 }); enter(mut v, "save-template"); go(mut v, l, "tpl", "Save as Preset", "save-template", 0) }
     }
     card(mut v, l, "files", "Files") { mut v =>
         row(mut v, l, "fold", "Target folder") { mut v => field(mut v, l, s, "o-folder", "Beside the video", o.default_target_folder, .Fill); go(mut v, l, "b", "Browse…", "browse", 5) }

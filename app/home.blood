@@ -14,7 +14,7 @@ fn home_page(mut v: ui.View<Msg>, l: Look, s: State) {
             push(mut v, l, "b", "Open Video…", .Primary, s.running("open"), 40.0, .Do { what: "open", at: 0 })
         }
         v.row("p", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "source", "Or type a path here and press Enter", "", .Fill); enter(mut v, "open-path"); go(mut v, l, "load", "Open Path", "open-path", 0) }
-        v.row("tpl", ui.Box { gap: 10.0, align: .Center }) { mut v => dim(mut v, l, "l", "Start with the template"); menu(mut v, l, s, "template", if s.p.template.is_empty() { s.set.template.clone() } else { s.p.template.clone() }, .Fixed { pt: 260.0 }) }
+        v.row("tpl", ui.Box { gap: 10.0, align: .Center }) { mut v => dim(mut v, l, "l", "Start with the preset"); menu(mut v, l, s, "template", if s.p.template.is_empty() { s.set.template.clone() } else { s.p.template.clone() }, .Fixed { pt: 260.0 }) }
     }
     v.row("more", ui.Box { gap: 12.0 }) { mut v =>
         for (name, about, i, what) in [("Blu-ray Folder", "Pick a playlist from a disc", Icon.Disc, "open-disc"), ("Disc Image", "Open an ISO file", Icon.Disc, "open-image"), ("Join Files", "Several videos into one", Icon.Merge, "merge"), ("Batch", "Many videos, same settings", Icon.Files, "batch"), ("Project", "Continue a saved project", Icon.Folder, "open-project")] {
@@ -93,6 +93,7 @@ fn main_page(mut v: ui.View<Msg>, l: Look, s: State) {
         quiet(mut v, l, "close", "Close", "close", 0)
     }
     if !roomy { facts(mut v, l, s) }
+    preset_bar(mut v, l, s)
     let wide = room(mut v)
     if wide > 860.0 {
         let side = std.num.min(std.num.max(wide * 0.42, 400.0), 520.0)
@@ -101,6 +102,25 @@ fn main_page(mut v: ui.View<Msg>, l: Look, s: State) {
             v.col("right", ui.Box { w: .Fixed { pt: side }, gap: 14.0 }) { mut v => video_card(mut v, l, s); sound_card(mut v, l, s) }
         }
     } else { look_card(mut v, l, s, wide - 34.0); video_card(mut v, l, s); target_card(mut v, l, s); sound_card(mut v, l, s) }
+}
+
+/// Chooses a preset for the open video, or keeps the current settings as one.
+fn preset_bar(mut v: ui.View<Msg>, l: Look, s: State) {
+    let st = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 10.0, pad: ui.Insets.xy(16.0, 10.0) })
+    v.row("preset", ui.Box { gap: 8.0, align: .Center, style: st }) { mut v =>
+        ink(mut v, "l", "Preset", body(), l.t.muted)
+        menu(mut v, l, s, "template", if s.p.template.is_empty() { "None" } else { s.p.template.clone() }, .Fixed { pt: 240.0 })
+        v.space()
+        if s.naming {
+            field(mut v, l, s, "template-name", "Name of the new preset", "", .Fixed { pt: 220.0 })
+            enter(mut v, "save-template")
+            main_btn(mut v, l, "ok", "Save", false, "save-template")
+            quiet(mut v, l, "no", "Cancel", "preset-cancel", 0)
+        } else {
+            if rip.store.own(s.p.template) { quiet(mut v, l, "up", "Update", "preset-update", 0) }
+            go(mut v, l, "new", "Save as Preset…", "preset-new", 0)
+        }
+    }
 }
 
 fn facts(mut v: ui.View<Msg>, l: Look, s: State) {

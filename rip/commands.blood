@@ -106,7 +106,7 @@ pub fn run(mut p: rip.Project, mut s: rip.store.Settings, name: str, a: Vec<str>
         "add-chapters" => p.muxer.chapters = a[0].clone()
         "add-subtitle" => for f in a { p.subtitles.push(rip.Subtitle { file: f.clone(), lang: rip.source.lang_in(rip.files.base(f)) }) }
         "add-attachment" => for f in a { p.muxer.attachments.push(f.clone()) }
-        "add-audio" => for f in a { p.tracks.push(rip.Track { file: f.clone(), codec: rip.files.ext(f), profile: p.opts.audio_profile.clone(), channels: 2 }) }
+        "add-audio" => for f in a { p.tracks.push(rip.Track { file: f.clone(), codec: rip.files.ext(f), profile: p.opts.audio_profile.clone(), values: p.opts.audio_values.clone(), channels: 2 }) }
         "set-audio" | "remove-audio" => {
             let i = n(a[0]) ?? 0
             if i == 0 || i > p.tracks.len() { return .Some("There is no audio track ${a[0]}.") }

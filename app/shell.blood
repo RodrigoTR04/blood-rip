@@ -259,7 +259,7 @@ fn choices(s: State, id: str) -> (Vec<str>, Vec<str>, Option<u64>) {
         "track-profile" => if at < p.tracks.len() { same(names(rip.audio.PROFILES), p.tracks[at].profile) } else { ([], [], .None) }
         "o-profile" => same(names(rip.audio.PROFILES), p.opts.audio_profile)
         "o-cca" => (["File size", "Picture size", "Nothing"], [], .None)
-        "template" => same(s.templates, p.template)
+        "template" => { let (list, _, now) = same(s.templates, p.template); let notes: Vec<str> = []; for t in list { notes.push(if rip.store.own(t) { "yours" } else { "" }) }; (list, notes, now) }
         "resize" => (["480p", "720p", "1080p", "1440p", "2160p"], [], .None)
         "chapter" => { let list: Vec<str> = []; let when: Vec<str> = []; for q in p.media.chapters { list.push(q.title.clone()); when.push(rip.calc.clock(q.start)) }; (list, when, .None) }
         "zoom" => same(["1x", "2x", "4x", "8x"], "${s.zoom}x")

@@ -161,7 +161,7 @@ fn encoder_page(mut v: ui.View<Msg>, l: Look, s: State) {
         if !s.set.encoders.is_empty() { menu(mut v, l, s, "saved-encoder", "Profiles", .Fixed { pt: 130.0 }) }
         v.space()
         go(mut v, l, "cc", if s.running("check") { "Checking…" } else { "Compressibility Check" }, "comp-check", 0)
-        go(mut v, l, "keep", "Save Profile", "save-encoder", 0)
+        go(mut v, l, "keep", "Save as Preset…", "preset-new", 0)
         quiet(mut v, l, "reset", "Reset", "reset", 0)
     }
     if s.p.encoder == "copy" { blank(mut v, l, .Chip, "The video is copied", "There is nothing to set. Choose an encoder above to change the video.", "", ""); return }

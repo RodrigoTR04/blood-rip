@@ -70,6 +70,67 @@ pub fn params(p: rip.Project) -> rip.enc.Params {
     rip.enc.refresh_defaults(mut e, p.encoder)
     e
 }
+/// The encoder values without those that only pass on the source's colours and HDR metadata.
+pub fn own_values(p: rip.Project) -> Vec<rip.Value> {
+    if p.source.is_empty() { return p.values.clone() }
+    let e = rip.enc.open(p.encoder)
+    rip.enc.take_colours(mut e, p.encoder, p.video())
+    rip.hdr.attach(p, mut e)
+    let codec = if e.has("Codec") { e.defs[e.at("Codec")].key.clone() } else { "" }
+    let given = e.saved()
+    let out: Vec<rip.Value> = []
+    for v in p.values {
+        let theirs = false
+        for (k, x) in given { if k == v.key && x == v.value && k != codec { theirs = true } }
+        if !theirs { out.push(v.clone()) }
+    }
+    out
+}
+
+/// Applies a template to the open video. What belongs to the video stays: its tracks, crop, cuts, names and target.
+pub fn use_template(mut p: rip.Project, t: rip.Project) {
+    if p.source.is_empty() { p = t.clone(); return }
+    let n = rip.store.as_template(t)
+    n.source = p.source.clone()
+    n.source_index = p.source_index.clone()
+    n.sources = p.sources.clone()
+    n.media = p.media.clone()
+    n.anamorphic = p.anamorphic
+    n.target = p.target.clone()
+    n.temp_dir = p.temp_dir.clone()
+    n.ranges = p.ranges.clone()
+    n.subtitles = p.subtitles.clone()
+    n.dv_file = p.dv_file.clone()
+    n.hdr10plus_file = p.hdr10plus_file.clone()
+    n.out_frames = p.out_frames
+    n.out_fps_num = p.out_fps_num
+    n.out_fps_den = p.out_fps_den
+    n.out_bits = p.out_bits
+    n.opts.custom_source_par = p.opts.custom_source_par.clone()
+    n.opts.custom_source_dar = p.opts.custom_source_dar.clone()
+    n.tracks = p.tracks.clone()
+    for i in 0..n.tracks.len() { if n.tracks[i].profile != "Command Line" { n.tracks[i].profile = n.opts.audio_profile.clone(); n.tracks[i].values = n.opts.audio_values.clone() } }
+    let m = p.muxer.clone()
+    m.name = n.muxer.name.clone()
+    m.switches = n.muxer.switches.clone()
+    m.command = n.muxer.command.clone()
+    m.command_ext = n.muxer.command_ext.clone()
+    n.muxer = m
+    for f in p.filters { if f.active && f.category == "Subtitle" { n.filters.push(f.clone()) } }
+    let v = n.video()
+    n.width = v.width
+    n.height = v.height
+    apply_crop(mut n, p.crop)
+    if n.opts.auto_resize_pixels > 0 { let (w, h) = rip.calc.fit_pixels(n, n.opts.auto_resize_pixels); n.width = w; n.height = h; turn_on(mut n, "Resize") }
+    else { let (w, h) = n.cropped(); n.width = if n.turned() { h } else { w }; n.height = if n.turned() { w } else { h } }
+    let e = params(n)
+    if n.opts.import_vui { rip.enc.take_colours(mut e, n.encoder, v) }
+    rip.hdr.attach(n, mut e)
+    store_params(mut n, e)
+    fit_container(mut n, e)
+    p = n
+}
+
 pub fn store_params(mut p: rip.Project, e: rip.enc.Params) { p.values = rip.values_of(e.saved()) }
 
 /// Applies encoder switches to the project. Returns the ones the encoder doesn't have.
@@ -202,6 +263,7 @@ pub fn open(template: rip.Project, paths: Vec<str>, settings: rip.store.Settings
     for i in 0..std.num.min(audio.len(), p.opts.audio_tracks) {
         let t = track_of(src, audio[i], p.opts.audio_profile)
         t.default = i == 0
+        t.values = p.opts.audio_values.clone()
         p.tracks.push(t)
     }
     for s in preferred(p.media.of(.Subtitle), p.opts.preferred_subtitles) { p.subtitles.push(subtitle_of(src, s, p.media)) }

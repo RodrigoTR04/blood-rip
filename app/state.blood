@@ -91,6 +91,10 @@ pub struct State {
     pub paused: bool = false
     pub command: str = ""
     pub templates: Vec<str> = []
+    /// A name for a new preset is being asked for.
+    pub naming: bool = false
+    /// The preset that is deleted when its button is pressed again.
+    pub sure: str = ""
     pub profiles: Vec<rip.Filter> = []
 }
 
@@ -300,7 +304,7 @@ fn State.picked(mut s: State, kind: str, text: str) needs { std.sys.Fs, std.sys.
         "pick-hard-subtitle" => s.command_line(["hard-subtitle", files[0].clone()])
         "pick-target" => { s.p.target = files[0].clone(); s.look() }
         "pick-audio" => {
-            for f in files { s.p.tracks.push(rip.Track { file: f.clone(), codec: rip.files.ext(f), profile: s.p.opts.audio_profile.clone(), channels: 2 }) }
+            for f in files { s.p.tracks.push(rip.Track { file: f.clone(), codec: rip.files.ext(f), profile: s.p.opts.audio_profile.clone(), values: s.p.opts.audio_values.clone(), channels: 2 }) }
             s.track = s.p.tracks.len() - 1
             s.look()
         }
@@ -521,9 +525,18 @@ fn State.choose(mut s: State, id: str, at: u64) needs { std.sys.Fs } {
         "add-filter" => if at < s.profiles.len() { let f = s.profiles[at].clone(); s.p.filters.push(f); s.stale = true }
         "track-profile" => if row < s.p.tracks.len() { s.p.tracks[row].profile = rip.audio.PROFILES[at].clone(); s.p.tracks[row].values = []; if s.p.tracks[row].command.is_empty() { s.p.tracks[row].command = "%app_path:ffmpeg% -y -hide_banner -i %input% -map 0:a:%streamid0% -c:a libopus -b:a 128k %output%" } }
         "own-filter" => { let own = own_filters(s); if at < own.len() { let f = s.set.filters[own[at]].filter.clone(); s.p.filters.push(f); s.stale = true } }
-        "o-profile" => s.p.opts.audio_profile = rip.audio.PROFILES[at].clone()
+        "o-profile" => { s.p.opts.audio_profile = rip.audio.PROFILES[at].clone(); s.p.opts.audio_values = [] }
         "o-cca" => s.p.opts.comp_check_action = match at { 0 => .AdjustFileSize, 1 => .AdjustImageSize, _ => .Nothing }
-        "template" => if at < s.templates.len() { s.p = rip.store.load_template(s.dir, s.templates[at], s.set.tools); s.path = ""; s.group = ""; s.profiles = rip.script.profiles(s.p.engine); s.shot = ""; s.set.template = s.templates[at].clone(); s.save_settings() }
+        "template" => if at < s.templates.len() {
+            let n = s.templates[at].clone()
+            rip.source.use_template(mut s.p, rip.store.load_template(s.dir, n, s.set.tools))
+            s.p.template = n.clone()
+            s.group = ""
+            s.profiles = rip.script.profiles(s.p.engine)
+            s.set.template = n
+            s.save_settings()
+            if s.p.source.is_empty() { s.path = ""; s.shot = "" } else { s.balance(); s.stale = true; s.note = "The preset ${s.p.template} is applied. Crop, cuts, tracks and names stay as they were." }
+        }
         "ev-when" => if row < s.set.events.len() { s.set.events[row].when = rip.store.WHEN[at].clone() }
         "s-finish" => { let (k, _) = rip.extras.FINISH[at]; s.set.finish_action = k.clone(); s.save_settings() }
         "chapter" => { let l = s.p.media.chapters.clone(); if at < l.len() { s.frame = rip.enc.round_even(l[at].start * s.p.video().fps()).to_u64() } }
@@ -546,6 +559,22 @@ fn State.menu_run(mut s: State, line: str) needs { std.sys.Fs, std.sys.Process, 
     if w[0] == "page" { for (p, n) in PAGES { if w.len() > 1 && n == w[1] { s.page = p } }; return }
     if rip.commands.exists(w[0]) { s.command_line(rip.enc.words(rip.macros.expand(rip.source.macro_env(s.p, s.set), line, .Shell))); return }
     s.act(if w.len() > 1 { "${w[0]}-${w[1]}" } else { w[0].clone() }, 0)
+}
+
+/// Saves the current settings as the preset `n` and uses it for the next videos.
+fn State.keep_preset(mut s: State, n: str) needs { std.sys.Fs } {
+    match try rip.store.save_template(s.dir, n, s.p) {
+        .Ok(_) => {
+            s.templates = rip.store.templates(s.dir)
+            s.p.template = n.clone()
+            s.set.template = n.clone()
+            s.save_settings()
+            s.naming = false
+            s.edit = ""
+            s.note = "Saved the preset $n."
+        }
+        .Err(_) => s.note = "Could not save the preset."
+    }
 }
 
 fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
@@ -616,10 +645,28 @@ fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Proce
         "browse" => s.pick(["pick-target", "pick-audio", "pick-subtitle", "pick-cover", "pick-attachment", "pick-target-folder", "pick-temp"][at], at == 5 || at == 6, at == 0)
         "save" => if s.path.is_empty() { s.pick("pick-project", false, true) } else { match try rip.store.save_project(s.path, s.p) { .Ok(_) => s.note = "Saved.", .Err(_) => s.note = "Could not write ${s.path}." } }
         "save-as" => s.pick("pick-project", false, true)
+        "preset-new" => { s.naming = true; s.page = .Main }
+        "preset-cancel" => s.naming = false
         "save-template" => {
             let n = s.typed.trim()
-            if s.edit != "template-name" || !rip.files.is_valid_name(n) { s.note = "Type a name for the template."; return }
-            match try rip.store.save_project("${s.dir}/templates/$n.json", rip.store.as_template(s.p)) { .Ok(_) => { s.templates = rip.store.templates(s.dir); s.note = "Saved the template $n." }, .Err(_) => s.note = "Could not save the template." }
+            if s.edit != "template-name" || !rip.files.is_valid_name(n) || n.starts_with(".") { s.note = "Type a name for the preset."; return }
+            if s.templates.contains(n) { s.note = if rip.store.own(n) { "There already is a preset $n. Choose it and press Update, or type another name." } else { "$n comes with the program. Type another name." }; return }
+            s.keep_preset(n)
+        }
+        "preset-update" => if rip.store.own(s.p.template) { let n = s.p.template.clone(); s.keep_preset(n) }
+        "preset-del" => if at < s.templates.len() && rip.store.own(s.templates[at]) {
+            let n = s.templates[at].clone()
+            if s.sure != n { s.sure = n; return }
+            s.sure = ""
+            match try rip.store.remove_template(s.dir, n) {
+                .Ok(_) => {
+                    s.templates = rip.store.templates(s.dir)
+                    if s.p.template == n { s.p.template = "" }
+                    if s.set.template == n { s.set.template = rip.store.BUILT_IN[0].clone(); s.save_settings() }
+                    s.note = "Deleted the preset $n."
+                }
+                .Err(_) => s.note = "Could not delete the preset $n."
+            }
         }
         "auto-crop" => s.launch("crop", rip.cli.Task { project: s.p.clone() })
         "smart-crop" => s.command_line(["smart-crop"])
@@ -651,7 +698,7 @@ fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Proce
         "encode" => { s.act("next", 0); if s.page == .Jobs && s.note.is_empty() && !s.working() { s.act("start", 0) } }
         "track-del" => { let _ = s.p.tracks.try_remove(at); s.track = 0 }
         "track-up" => if at > 0 && at < s.p.tracks.len() { let a = s.p.tracks[at].clone(); s.p.tracks[at] = s.p.tracks[at - 1].clone(); s.p.tracks[at - 1] = a; s.track = at - 1 }
-        "track-add" => { let list = s.p.media.of(.Audio); if at < list.len() { s.p.tracks.push(rip.source.track_of(s.p.source, list[at], s.p.opts.audio_profile)); s.track = s.p.tracks.len() - 1 } }
+        "track-add" => { let list = s.p.media.of(.Audio); if at < list.len() { s.p.tracks.push(rip.source.track_of(s.p.source, list[at], s.p.opts.audio_profile)); s.track = s.p.tracks.len() - 1; s.p.tracks[s.track].values = s.p.opts.audio_values.clone() } }
         "sub-del" => { let _ = s.p.subtitles.try_remove(at) }
         "attachment-del" => { let _ = s.p.muxer.attachments.try_remove(at) }
         "tag-add" => s.p.muxer.tags.push(rip.Value { key: "", value: "" })

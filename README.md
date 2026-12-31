@@ -50,6 +50,12 @@ card with nothing but its driver and ffmpeg. NVEncC, QSVEncC and VCEEncC are
 NVEncC's colour space conversion, HDR to SDR conversion and some of its scalers also need `libnvrtc.so` and
 the NPP libraries, which come with NVIDIA's CUDA toolkit and not with the driver.
 
+## Presets
+
+*Save as Preset…* on the overview keeps the encoder, format, filters, size, audio and project options under a name. Choosing
+a preset for an open video leaves its crop, cuts, tracks and names alone. Presets are deleted in Settings, Project
+Options, and are files in `~/.config/blood-rip/templates`. On the command line: `encode film.mkv --preset "My Preset"`.
+
 ## Filters
 
 VapourSynth and AviSynth+ work as in StaxRip. FFmpeg filter graphs are the default, because they need

@@ -181,3 +181,68 @@ test "a path left over from another field is not opened" {
         assert s.busy.is_empty()
     }
 }
+test "a preset is saved, applied to another video, updated and deleted" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.SystemProcess } {
+        let s = film()
+        s.dir = "/c"
+        s.templates = rip.store.templates(s.dir)
+        s.p.encoder = "x265"
+        s.p.values = []
+        s.p.media.streams[0].transfer = "smpte2084"
+        s.p.media.streams[0].primaries = "bt2020"
+        s.p.media.streams[0].matrix = "bt2020nc"
+        let e = rip.source.params(s.p)
+        rip.enc.take_colours(mut e, "x265", s.p.video())
+        e.set_num("Quant", 17.0)
+        rip.source.store_params(mut s.p, e)
+        assert s.p.values.len() > 1
+        s.p.tracks[0].values = [rip.Value { key: "Bitrate", value: "96" }]
+        s.p.muxer.name = "ffmpeg | MP4"
+        rip.mux.set_tag(mut s.p.muxer, "director", "Dora")
+        s.act("preset-new", 0)
+        s.act("save-template", 0)
+        assert s.naming && s.note.contains("Type a name")
+        s.text("template-name", "Remux")
+        s.act("save-template", 0)
+        assert s.note.contains("comes with")
+        s.text("template-name", "Mine")
+        s.act("save-template", 0)
+        assert !s.naming && s.p.template == "Mine" && s.set.template == "Mine" && s.templates.contains("Mine")
+        // Another video, without HDR and with other choices.
+        let o = film()
+        o.dir = "/c"
+        o.templates = rip.store.templates(o.dir)
+        o.p.source = "/v/other.mkv"
+        o.p.target = "/v/other_new.mkv"
+        o.p.ranges = [rip.Range { start: 0, end: 9 }]
+        o.p.tracks[0].profile = "Copy"
+        let at: u64 = 0
+        for i in 0..o.templates.len() { if o.templates[i] == "Mine" { at = i } }
+        o.choose("template", at)
+        o.look()
+        assert o.p.source == "/v/other.mkv" && o.p.target == "/v/other_new.mp4" && o.p.ranges.len() == 1 && o.p.width == 640
+        assert o.p.encoder == "x265" && rip.source.params(o.p).num("Quant") == 17.0 && o.p.values.len() == 1
+        assert o.p.tracks[0].profile == "Opus" && o.p.tracks[0].values[0].value == "96" && o.p.muxer.tags.is_empty()
+        o.set_param(.Video, "Quant") { mut e => e.set_num("Quant", 25.0) }
+        o.act("preset-update", 0)
+        assert rip.source.params(rip.store.load_template("/c", "Mine", o.set.tools)).num("Quant") == 25.0
+        o.act("preset-del", at)
+        assert o.templates.contains("Mine") && o.sure == "Mine"
+        o.act("preset-del", at)
+        assert !o.templates.contains("Mine") && o.p.template.is_empty() && o.set.template == "Automatic Workflow"
+        o.act("preset-del", 0)
+        assert o.templates.len() == 4
+    }
+}
+test "a preset remembers a smaller picture" {
+    let s = film()
+    s.p.width = 320
+    s.p.height = 180
+    rip.source.turn_on(mut s.p, "Resize")
+    let t = rip.store.as_template(s.p)
+    let o = film()
+    rip.source.use_template(mut o.p, t)
+    assert o.p.width == 320 && o.p.height == 180 && o.p.filter_on("Resize")
+    rip.source.use_template(mut o.p, rip.store.as_template(film().p))
+    assert o.p.width == 640 && o.p.height == 360 && !o.p.filter_on("Resize")
+}

@@ -116,6 +116,8 @@ pub struct Options {
     pub preferred_subtitles: str = "eng und all"
     /// Profile and number of the audio tracks taken from a new source.
     pub audio_profile: str = "Copy"
+    /// Encoder values for new audio tracks; they belong to `audio_profile`.
+    pub audio_values: Vec<Value> = []
     pub audio_tracks: u64 = 2
     pub take_chapters: bool = true
     pub default_target_folder: str = ""
