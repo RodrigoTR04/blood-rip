@@ -1,0 +1,43 @@
+/// VVenC parameters, translated from StaxRip's `VvencffappParams`.
+namespace rip.enc.vvenc
+
+pub fn defs() -> Vec<rip.enc.Param> {
+    let d: Vec<rip.enc.Param> = Vec.with_capacity(28)
+    defs_0(mut d)
+    d
+}
+
+fn defs_0(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "Decoder", kind: .Opt, key: "Decoder", path: "Basic", text: "Decoder", options: ["AviSynth/VapourSynth", "QSVEnc (Intel)", "ffmpeg (Intel)", "ffmpeg (DXVA2)"], values: ["script", "qs", "ffqsv", "ffdxva"] })
+    d.push(rip.enc.Param { id: "PipingToolAVS", kind: .Opt, key: "PipingToolAVS", path: "Basic", text: "Pipe", options: ["Automatic", "avs2pipemod", "ffmpeg"], visible: .Some({ (p: rip.enc.Params) -> bool => (!p.ctx.vapoursynth && (p.sel("Decoder") == 0)) }) })
+    d.push(rip.enc.Param { id: "PipingToolVS", kind: .Opt, key: "PipingToolVS", path: "Basic", text: "Pipe", options: ["Automatic", "vspipe", "ffmpeg"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.ctx.vapoursynth && (p.sel("Decoder") == 0)) }) })
+    d.push(rip.enc.Param { id: "Mode", kind: .Opt, key: "Mode", path: "Basic", text: "Mode", help_switch: "--TargetBitrate", switches: ["--TargetBitrate", "--QP", "--Pass", "--NumPasses", "--RCStatsFile"], options: ["Bitrate", "Quantizer", "Two Pass"], init: 1.0 })
+    d.push(rip.enc.Param { id: "TargetBitrate", kind: .Num, key: "Target Bitrate--TargetBitrate", path: "Basic", text: "Target Bitrate", help_switch: "--TargetBitrate", init: 5000.0, def: 5000.0, min: 0.0, max: 1000000.0, step: 100.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") != 1) }) })
+    d.push(rip.enc.Param { id: "Quant", kind: .Num, key: "Quant", path: "Basic", text: "Quantizer", help_switch: "--QP", switches: ["--QP", "-q"], init: 32.0, def: 32.0, min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") == 1) }) })
+    d.push(rip.enc.Param { id: "Preset", kind: .Opt, key: "--preset", path: "Basic", text: "Preset", switch: "--preset", help_switch: "--preset", options: ["None", "Faster", "Fast", "Medium", "Slow", "Slower", "Medium_LowDecEnergy", "Firstpass", "ToolTest"], init: 3.0, def: 3.0 })
+    d.push(rip.enc.Param { id: "Profile", kind: .Opt, key: "Profile", path: "Basic", text: "Profile", switch: "--Profile", help_switch: "--Profile", options: ["Automatic", "main_10", "main_10_still_picture"] })
+    d.push(rip.enc.Param { id: "Level", kind: .Opt, key: "Level", path: "Basic", text: "Level", switch: "--Level", help_switch: "--Level", options: ["Automatic", "1.0", "2.0", "2.1", "3.0", "3.1", "4.0", "4.1", "5.0", "5.1", "5.2", "6.0", "6.1", "6.2", "6.3", "15.5"] })
+    d.push(rip.enc.Param { id: "Tier", kind: .Opt, key: "Tier", path: "Basic", text: "Tier", switch: "--Tier", help_switch: "--Tier", options: ["Main", "High"] })
+    d.push(rip.enc.Param { id: "Verbosity", kind: .Opt, key: "Verbosity", path: "Basic", text: "Verbosity", switch: "--Verbosity", help_switch: "--Verbosity", options: ["0: Silent", "1: Error", "2: Warning", "3: Info", "4: Notice", "5: Verbose (Default)", "6: Debug"], init: 5.0, def: 5.0, int_value: true })
+    d.push(rip.enc.Param { id: "SIMD", kind: .Opt, key: "SIMD", path: "Basic", text: "SIMD", switch: "--SIMD", help_switch: "--SIMD", options: ["Automatic", "SCALAR", "SSE41", "SSE42", "AVX", "AVX2", "AVX512"] })
+    d.push(rip.enc.Param { id: "OutputBitDepth", kind: .Opt, key: "OutputBitDepth", path: "I/O", text: "Output Bit-Depth", switch: "--OutputBitDepth", help_switch: "--OutputBitDepth", options: ["Automatic", "8", "10", "12"] })
+    d.push(rip.enc.Param { id: "FrameSkip", kind: .Num, key: "Frames To Be Skipped--FrameSkip", path: "I/O", text: "Frames To Be Skipped", help_switch: "--FrameSkip" })
+    d.push(rip.enc.Param { id: "FramesToBeEncoded", kind: .Num, key: "Frames To Be Encoded--FramesToBeEncoded", path: "I/O", text: "Frames To Be Encoded", help_switch: "--FramesToBeEncoded" })
+    d.push(rip.enc.Param { id: "Threads", kind: .Num, key: "Threads", path: "Threading", text: "Threads", switch: "--Threads", help_switch: "--Threads", min: 0.0, max: 128.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "MaxParallelFrames", kind: .Num, key: "MaxParallelFrames", path: "Threading", text: "Max Parallel Frames", switch: "--MaxParallelFrames", help_switch: "--MaxParallelFrames", init: -1.0, def: -1.0, min: -1.0, max: 128.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "LookAhead", kind: .Num, key: "LookAhead", path: "Rate Control", text: "LookAhead", switch: "--LookAhead", help_switch: "--LookAhead", init: -1.0, def: -1.0, min: -1.0, max: 1.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "Custom", kind: .Str, key: "Custom", path: "Custom", text: "Custom", always_on: true, quotes: .Never })
+    d.push(rip.enc.Param { id: "CustomFirstPass", kind: .Str, key: "Custom\nFirst Pass", path: "Custom", text: "Custom First Pass", quotes: .Never, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") == 2) }) })
+    d.push(rip.enc.Param { id: "CustomSecondPass", kind: .Str, key: "Custom\nSecond Pass", path: "Custom", text: "Custom Second Pass", quotes: .Never, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") == 2) }) })
+    d.push(rip.enc.Param { id: "OverrideTargetFileName", key: "Override Target File Name", path: "Other", text: "Override Target File Name" })
+    d.push(rip.enc.Param { id: "TargetFileName", kind: .Str, key: "Target File Name", path: "Other", text: "Target File Name", init_text: "%source_name%_new", def_text: "%source_name%_new", quotes: .Never })
+    d.push(rip.enc.Param { id: "TargetFileNamePreview", kind: .Str, key: "Preview", path: "Other", text: "Preview", quotes: .Never })
+    d.push(rip.enc.Param { id: "line", kind: .Line, path: "Other" })
+    d.push(rip.enc.Param { id: "Chunks", kind: .Num, key: "Chunks", path: "Other", text: "Chunks", init: 1.0, def: 1.0, min: 1.0, max: 32.0 })
+    d.push(rip.enc.Param { id: "CompCheck", kind: .Num, key: "CompCheckQuant", path: "Other", text: "Comp. Check", help: "QP value used as 100% for the compressibility check.", init: 18.0, min: 1.0, max: 50.0 })
+    d.push(rip.enc.Param { id: "CompCheckAimedQuality", kind: .Num, key: "CompCheckAimedQuality", path: "Other", text: "Aimed Quality", help: "Percent value to adjusts the target file size or image size after the compressibility check accordingly.", init: 50.0, min: 1.0, max: 100.0 })
+}
+
+pub fn apply_preset_values(mut _p: rip.enc.Params) {}
+
+pub fn apply_preset_default_values(mut _p: rip.enc.Params) {}

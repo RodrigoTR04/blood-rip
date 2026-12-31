@@ -1,0 +1,64 @@
+namespace rip.enc
+
+fn sample() -> Params {
+    Params.new("Sample", " ", [
+        Param { id: "Mode", kind: .Opt, key: "Mode", path: "Basic", options: ["Bitrate", "Quality"], init: 1.0, def: 1.0 },
+        Param { id: "Preset", kind: .Opt, key: "--preset", path: "Basic", switch: "--preset", options: ["Very Fast", "Medium"], init: 1.0, def: 1.0 },
+        Param { id: "Aq", kind: .Opt, key: "--aq", path: "Basic", switch: "--aq", int_value: true, options: ["Off", "On"] },
+        Param { id: "Crf", kind: .Num, key: "Crf", path: "Basic", switch: "--crf", init: 20.0, def: 23.0, min: 0.0, max: 51.0, visible: .Some({ (p: Params) -> bool => p.sel("Mode") == 1 }) },
+        Param { id: "Cabac", key: "--no-cabac", path: "Basic", no_switch: "--no-cabac", init: 1.0, def: 1.0 },
+        Param { id: "Zones", kind: .Str, key: "--zones", path: "Basic", switch: "--zones" },
+        Param { id: "Hidden", kind: .Num, key: "Hidden", switch: "--hidden", init: 3.0 },
+    ])
+}
+
+test "only changed parameters reach the command line" {
+    let p = sample()
+    std.test.assert_eq("start", p.item_args([]), "--crf 20")
+    p.set_sel("Preset", 0)
+    p.set_sel("Aq", 1)
+    p.set_on("Cabac", false)
+    p.set_str("Zones", "0,10,b=2 x")
+    std.test.assert_eq("changed", p.item_args([]), "--preset veryfast --aq 1 --crf 20 --no-cabac --zones \"0,10,b=2 x\"")
+    p.set_sel("Mode", 0)
+    assert !p.item_args([]).contains("--crf")
+}
+
+test "custom text replaces the parameter it names" {
+    let p = sample()
+    std.test.assert_eq("taken", p.item_args(["--crf 18"]), "")
+    std.test.assert_eq("not a prefix match", p.item_args(["--crf-max 18"]), "--crf 20")
+}
+
+test "choose keeps a number in range" {
+    let p = sample()
+    p.choose("Crf", 99.0)
+    assert p.num("Crf") == 51.0
+}
+
+test "saved values come back and unknown keys are reported" {
+    let p = sample()
+    p.set_num("Crf", 18.5)
+    p.set_str("Zones", "a")
+    let q = sample()
+    assert q.restore(p.saved()).is_empty()
+    assert q.num("Crf") == 18.5 && q.str("Zones") == "a"
+    assert q.restore([("--gone", "1")]).len() == 1
+}
+
+test "numbers" {
+    std.test.assert_eq("int", fmt(23.0), "23")
+    std.test.assert_eq("frac", fmt(0.6), "0.6")
+    std.test.assert_eq("neg", fmt(-1.5), "-1.5")
+    std.test.assert_eq("fixed", fixed(24000.0 / 1001.0, 6), "23.976024")
+    std.test.assert_eq("pad", fixed(25.05, 3), "25.050")
+    assert round_even(2.5) == 2 && round_even(3.5) == 4 && round_even(-1.2) == -1
+}
+
+test "file names can't become shell syntax" {
+    std.test.assert_eq("plain", esc("/a/b.mkv"), "/a/b.mkv")
+    std.test.assert_eq("space", esc("/a b"), "\"/a b\"")
+    std.test.assert_eq("dollar", esc("$$(rm x)"), "\"\\$$(rm x)\"")
+    std.test.assert_eq("tick", esc("`id`"), "\"\\`id\\`\"")
+    std.test.assert_eq("quote", esc("a\"b"), "\"a\\\"b\"")
+}

@@ -1,0 +1,215 @@
+/// Filter scripts for AviSynth+, VapourSynth and FFmpeg.
+namespace rip.script
+
+/// FFmpeg filter profiles, in the same format as the AviSynth and VapourSynth ones.
+pub const FFMPEG_PROFILES: str = r##"[Source]
+Automatic = # FFmpeg opens the source itself
+[Crop]
+Crop = crop=iw-%crop_left%-%crop_right%:ih-%crop_top%-%crop_bottom%:%crop_left%:%crop_top%
+Hardware Encoder = # cropped by the encoder
+[Resize]
+Bicubic = scale=%target_width%:%target_height%:flags=bicubic
+Lanczos = scale=%target_width%:%target_height%:flags=lanczos
+Spline = scale=%target_width%:%target_height%:flags=spline
+Bilinear = scale=%target_width%:%target_height%:flags=bilinear
+Hardware Encoder = # resized by the encoder
+[Field]
+BWDIF = bwdif=mode=send_frame
+BWDIF Double Rate = bwdif=mode=send_field
+YADIF = yadif
+NNEDI (weights file) = nnedi=weights='$browse_file$'
+Inverse Telecine = fieldmatch,decimate
+Swap Field Order = fieldorder=tff
+[Noise]
+hqdn3d Light = hqdn3d=2:1:2:3
+hqdn3d Medium = hqdn3d=3:2:2:3
+NLMeans = nlmeans=s=3.0
+DFTTest = fftdnoiz=sigma=6
+BM3D = bm3d=sigma=3
+[Color]
+8 Bit = format=yuv420p
+10 Bit = format=yuv420p10le
+HDR to SDR (Hable) = zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p
+HDR to SDR (Mobius) = zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p
+Grayscale = hue=s=0
+[Line]
+CAS Sharpen = cas=strength=0.5
+Unsharp = unsharp=5:5:0.8
+Deband = deband
+Deblock = deblock
+Grain = noise=alls=6:allf=t
+[Rotation]
+90 Degrees = transpose=1
+180 Degrees = hflip,vflip
+270 Degrees = transpose=2
+Flip Horizontal = hflip
+Flip Vertical = vflip
+[Frame Rate]
+23.976 = fps=24000/1001
+24 = fps=24
+25 = fps=25
+29.97 = fps=30000/1001
+50 = fps=50
+59.94 = fps=60000/1001
+Interpolate 60 = minterpolate=fps=60
+[Subtitle]
+Burn In = subtitles='$browse_file$'
+"##
+
+/// Reads StaxRip's profile format: `[Category]`, `Name = code`, and indented lines that continue the code.
+pub fn parse_profiles(content: str) -> Vec<rip.Filter> {
+    let out: Vec<rip.Filter> = []
+    let cat = ""
+    for line in content.lines() {
+        if line.trim().is_empty() { continue }
+        let tab = line.starts_with("\t")
+        if tab || line.starts_with("    ") {
+            if out.is_empty() { continue }
+            let last = out.len() - 1
+            if !out[last].script.is_empty() { out[last].script.push("\n") }
+            out[last].script.push(line[if tab { 1 } else { 4 }..line.len()].clone())
+            continue
+        }
+        if line.starts_with("[") && line.trim().ends_with("]") { let t = line.trim(); cat = t[1..t.len() - 1].trim(); continue }
+        let eq = line.find("=") ?? line.len()
+        let name = line[0..eq].trim()
+        if name.is_empty() || cat.is_empty() || name.starts_with("#") { continue }
+        out.push(rip.Filter { category: cat.clone(), name, script: if eq < line.len() { line[eq + 1..line.len()].trim() } else { "" } })
+    }
+    out
+}
+
+pub fn profiles(engine: rip.Engine) -> Vec<rip.Filter> {
+    match engine { .AviSynth => parse_profiles(AVISYNTH_PROFILES), .VapourSynth => parse_profiles(VAPOURSYNTH_PROFILES), .FFmpeg => parse_profiles(FFMPEG_PROFILES) }
+}
+
+fn f(category: str, name: str, script: str, active: bool) -> rip.Filter { rip.Filter { category: category.clone(), name: name.clone(), script: script.clone(), active } }
+
+/// The filters a new project starts with.
+pub fn defaults(engine: rip.Engine) -> Vec<rip.Filter> {
+    match engine {
+        .AviSynth => [
+            f("Source", "Automatic", "", true)
+            f("Crop", "Crop", "Crop(%crop_left%, %crop_top%, -%crop_right%, -%crop_bottom%)", false)
+            f("Field", "QTGMC Medium", "QTGMC(preset=\"Medium\")", false)
+            f("Noise", "DFTTest", "DFTTest(sigma=6, tbsize=1)", false)
+            f("Resize", "BicubicResize", "BicubicResize(%target_width%, %target_height%)", false)
+        ]
+        .VapourSynth => [
+            f("Source", "Automatic", "", true)
+            f("Crop", "Crop", "clip = core.std.Crop(clip, %crop_left%, %crop_right%, %crop_top%, %crop_bottom%)", false)
+            f("Field", "QTGMC Medium", "clip = core.std.SetFieldBased(clip, 2) # 1=BFF, 2=TFF\nclip = havsfunc.QTGMC(clip, TFF=True, Preset='Medium')", false)
+            f("Noise", "DFTTest", "clip = core.dfttest.DFTTest(clip, sigma=6, tbsize=3, opt=3)", false)
+            f("Resize", "BicubicResize", "clip = core.resize.Bicubic(clip, %target_width%, %target_height%)", false)
+        ]
+        .FFmpeg => [
+            f("Source", "Automatic", "", true)
+            f("Crop", "Crop", "crop=iw-%crop_left%-%crop_right%:ih-%crop_top%-%crop_bottom%:%crop_left%:%crop_top%", false)
+            f("Field", "BWDIF", "bwdif=mode=send_frame", false)
+            f("Noise", "hqdn3d Medium", "hqdn3d=3:2:2:3", false)
+            f("Resize", "Bicubic", "scale=%target_width%:%target_height%:flags=bicubic", false)
+        ]
+    }
+}
+
+pub fn ext(engine: rip.Engine) -> str { match engine { .AviSynth => "avs", .VapourSynth => "vpy", .FFmpeg => "ffgraph" } }
+
+/// The code that keeps only the cut ranges.
+pub fn cut_code(engine: rip.Engine, ranges: Vec<rip.Range>) -> str {
+    if ranges.is_empty() { return "" }
+    let parts: Vec<str> = []
+    for r in ranges {
+        parts.push(match engine {
+            // Trim(0, 0) means "to the end", so a one-frame cut is written as a length.
+            .AviSynth => if r.start == r.end { "Trim(${r.start}, -1)" } else { "Trim(${r.start}, ${r.end})" }
+            .VapourSynth => "clip[${r.start}:${r.end + 1}]"
+            .FFmpeg => "between(n,${r.start},${r.end})"
+        })
+    }
+    match engine {
+        .AviSynth => std.text.join(parts, " ++ ")
+        .VapourSynth => "clip = ${std.text.join(parts, " + ")}"
+        .FFmpeg => "select='${std.text.join(parts, "+")}',setpts=N/FRAME_RATE/TB"
+    }
+}
+
+/// How the engine opens `path`.
+fn source_code(engine: rip.Engine, path: str) -> str {
+    match engine {
+        .AviSynth => "FFVideoSource(\"${path.replace("\"", "")}\")"
+        .VapourSynth => "clip = core.ffms2.Source(r\"${path.replace("\"", "")}\")"
+        .FFmpeg => ""
+    }
+}
+
+fn index_code(engine: rip.Engine, path: str) -> str {
+    let f = path.replace("\"", "")
+    match engine { .AviSynth => "MPEG2Source(\"$f\")", .VapourSynth => "clip = core.d2v.Source(r\"$f\")", .FFmpeg => "" }
+}
+
+fn is_code(engine: rip.Engine, s: str) -> bool {
+    for l in s.lines() { if !l.trim().is_empty() && !l.trim().starts_with("#") { return true } }
+    engine != .FFmpeg && false
+}
+
+/// The whole script, macros still unexpanded.
+pub fn build(p: rip.Project) -> str {
+    let steps: Vec<str> = []
+    if !p.opts.code_top.trim().is_empty() { steps.push(p.opts.code_top.clone()) }
+    let sourced = false
+    let cuts = !p.ranges.is_empty()
+    for x in p.filters {
+        // With cuts, burnt-in subtitles are drawn right after the source, while the times still fit.
+        if !x.active || (cuts && x.category == "Subtitle") { continue }
+        if x.category == "Source" && !is_code(p.engine, x.script) {
+            let code = if p.source_index.is_empty() { source_code(p.engine, p.source) } else { index_code(p.engine, p.source_index) }
+            if !code.is_empty() { steps.push(code) }
+        } else if x.category != "Cutting" && is_code(p.engine, x.script) { steps.push(x.script.clone()) }
+        if !sourced && x.category == "Source" {
+            sourced = true
+            if cuts { for y in p.filters { if y.active && y.category == "Subtitle" { steps.push(y.script.clone()) } } }
+            let cut = cut_code(p.engine, p.ranges)
+            if !cut.is_empty() { steps.push(cut) }
+        }
+    }
+    if !p.opts.code_bottom.trim().is_empty() { steps.push(p.opts.code_bottom.clone()) }
+    match p.engine {
+        .FFmpeg => {
+            let flat: Vec<str> = []
+            for s in steps { for l in s.lines() { let t = l.trim(); if !t.is_empty() && !t.starts_with("#") { flat.push(t) } } }
+            std.text.join(flat, ",")
+        }
+        .AviSynth => "${std.text.join(steps, "\n")}\n"
+        .VapourSynth => {
+            let body = std.text.join(steps, "\n")
+            let head = "import vapoursynth as vs\ncore = vs.core\n"
+            if body.contains("havsfunc.") { head.push("import havsfunc\n") }
+            if body.contains("mvsfunc.") { head.push("import mvsfunc\n") }
+            if body.contains("vapoursynth as vs") { head = "" }
+            if body.contains(".set_output(") { "$head$body\n" } else { "$head$body\nclip.set_output()\n" }
+        }
+    }
+}
+
+/// Reads the size, rate and depth from a `YUV4MPEG2` stream header.
+pub fn parse_y4m(header: str) -> Option<(u64, u64, u64, u64, u64)> {
+    let line = header.lines()
+    if line.is_empty() || !line[0].starts_with("YUV4MPEG2") { return .None }
+    let w: u64 = 0
+    let h: u64 = 0
+    let n: u64 = 0
+    let d: u64 = 1
+    let bits: u64 = 8
+    for part in line[0].split(" ") {
+        if part.len() < 2 { continue }
+        let v = part[1..part.len()].clone()
+        match part[0..1].clone() {
+            "W" => w = std.num.parse_u64(v) ?? 0
+            "H" => h = std.num.parse_u64(v) ?? 0
+            "F" => { let (a, b) = rip.media.ratio(v); n = a; d = b }
+            "C" => for (m, k) in [("p9", 9u64), ("p10", 10u64), ("p12", 12u64), ("p14", 14u64), ("p16", 16u64)] { if v.contains(m) { bits = k } }
+            _ => {}
+        }
+    }
+    if w == 0 || h == 0 || n == 0 || d == 0 { .None } else { .Some((w, h, n, d, bits)) }
+}

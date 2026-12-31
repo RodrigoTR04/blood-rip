@@ -1,0 +1,483 @@
+/// The video encoders: which there are, their passes, files and command lines.
+namespace rip.enc
+
+/// `(id, title, tool)`. `copy` keeps the source video and `command` runs the user's own commands.
+pub const CATALOG: [(str, str, str); 16] = [
+    ("x264", "x264", "x264"),
+    ("x265", "x265", "x265"),
+    ("svtav1", "SVT-AV1", "SvtAv1EncApp"),
+    ("svtav1_essential", "SVT-AV1-Essential", "SvtAv1EncApp-Essential"),
+    ("svtav1_hdr", "SVT-AV1-HDR", "SvtAv1EncApp-HDR"),
+    ("svtav1_psyex", "SVT-AV1-PSYEX", "SvtAv1EncApp-PSYEX"),
+    ("svtav1_tritium", "SVT-AV1-Tritium", "SvtAv1EncApp-Tritium"),
+    ("aom", "AOMEnc AV1", "aomenc"),
+    ("rav1e", "Rav1e AV1", "rav1e"),
+    ("vvenc", "VVenC H.266", "vvencFFapp"),
+    ("nvenc", "Nvidia NVEncC", "NVEncC"),
+    ("qsvenc", "Intel QSVEncC", "QSVEncC"),
+    ("vceenc", "AMD VCEEncC", "VCEEncC"),
+    ("ffmpeg", "ffmpeg", "ffmpeg"),
+    ("copy", "Copy/Mux", "ffmpeg"),
+    ("command", "Command Line", "bash"),
+]
+
+pub fn title(id: str) -> str { for (i, t, _) in CATALOG { if i == id { return t.clone() } }; id.clone() }
+pub fn tool(id: str) -> str { for (i, _, t) in CATALOG { if i == id { return t.clone() } }; id.clone() }
+pub fn exists(id: str) -> bool { for (i, _, _) in CATALOG { if i == id { return true } }; false }
+fn is_svt(id: str) -> bool { id.starts_with("svtav1") }
+fn is_rigaya(id: str) -> bool { id == "nvenc" || id == "qsvenc" || id == "vceenc" }
+
+fn command_defs() -> Vec<Param> {
+    [
+        Param { id: "Custom", kind: .Str, key: "Custom", path: "Basic", text: "Commands", quotes: .Never, init_text: "%app_path:ffmpeg% -y -hide_banner -i %source_file% -an -sn -c:v ffv1 %encoder_out_file%" }
+        Param { id: "Ext", kind: .Str, key: "Ext", path: "Basic", text: "Output File Type", quotes: .Never, init_text: "mkv" }
+    ]
+}
+
+/// The parameters of encoder `id` at their starting values.
+pub fn open(id: str) -> Params {
+    let defs = match id {
+        "x264" => rip.enc.x264.defs(), "x265" => rip.enc.x265.defs(), "svtav1" => rip.enc.svtav1.defs()
+        "svtav1_essential" => rip.enc.svtav1_essential.defs(), "svtav1_hdr" => rip.enc.svtav1_hdr.defs()
+        "svtav1_psyex" => rip.enc.svtav1_psyex.defs(), "svtav1_tritium" => rip.enc.svtav1_tritium.defs()
+        "aom" => rip.enc.aom.defs(), "rav1e" => rip.enc.rav1e.defs(), "vvenc" => rip.enc.vvenc.defs()
+        "nvenc" => rip.enc.nvenc.defs(), "qsvenc" => rip.enc.qsvenc.defs(), "vceenc" => rip.enc.vceenc.defs()
+        "ffmpeg" => rip.enc.ffmpeg.defs(), "command" => command_defs(), _ => []
+    }
+    let p = Params.new("${title(id)} Options", if id == "aom" { "=" } else { " " }, defs)
+    refresh_defaults(mut p, id)
+    if id == "x264" { rip.enc.x264.apply_values(mut p, false) }
+    if id == "x265" { rip.enc.x265.apply_preset_values(mut p); rip.enc.x265.apply_tune_values(mut p) }
+    rebase(mut p)
+    p
+}
+
+/// Makes the current values the starting ones, so only the user's changes are saved.
+fn rebase(mut p: Params) {
+    for i in 0..p.defs.len() {
+        if p.defs[i].kind != .Str { let v = p.num(p.defs[i].id); p.defs[i].init = v }
+    }
+    p.nums = Map.new()
+}
+
+/// Sets the defaults the chosen preset and tune imply, which is what values are compared with.
+pub fn refresh_defaults(mut p: Params, id: str) {
+    if id == "x264" { rip.enc.x264.apply_values(mut p, true) }
+    if id == "x265" { rip.enc.x265.apply_preset_default_values(mut p); rip.enc.x265.apply_tune_default_values(mut p) }
+}
+
+/// Changes a parameter as the user does: presets and tunes also set the values they stand for.
+pub fn change(mut p: Params, id: str, param: str) {
+    p.fire(param)
+    if id == "x264" && (param == "Preset" || param == "Tune" || param == "Profile") { rip.enc.x264.apply_values(mut p, false) }
+    if id == "x265" && param == "Preset" { rip.enc.x265.apply_preset_values(mut p); rip.enc.x265.apply_tune_values(mut p) }
+    if id == "x265" && param == "Tune" { rip.enc.x265.apply_tune_values(mut p) }
+    // Most GPUs can't encode H.264 with 10 bits. It can still be chosen afterwards for those that can.
+    if is_rigaya(id) && param == "Codec" && p.value_text("Codec") == "h264" { p.set_sel("OutputDepth", 0) }
+    refresh_defaults(mut p, id)
+}
+
+fn opt_on(p: Params, id: str, v: i64) -> bool { p.has(id) && p.visible(id) && p.sel(id) == v }
+
+/// The pass numbers in the order they run.
+pub fn passes(p: Params, id: str) -> Vec<u64> {
+    match id {
+        // The last pass is 2, so a three-pass encode runs 1, 3, 2.
+        "x264" | "x265" => match p.sel("Mode") { 3 => [1, 2], 4 => [1, 3, 2], _ => [1] }
+        "vvenc" | "ffmpeg" => if p.visible("Mode") && p.sel("Mode") == 2 { [1, 2] } else { [1] }
+        "aom" | "rav1e" => if opt_on(p, "Passes", 1) { [1, 2] } else { [1] }
+        _ => if is_svt(id) {
+            let n = svt_passes(p)
+            if n > 2 { [1, 2, 3] } else if n > 1 { [1, 2] } else { [1] }
+        } else { [1] }
+    }
+}
+fn svt_passes(p: Params) -> i64 {
+    if p.has("PassesCBR") && p.visible("PassesCBR") { return p.sel("PassesCBR") + 1 }
+    if p.has("PassesVBR") && p.visible("PassesVBR") { return p.sel("PassesVBR") + 1 }
+    0
+}
+
+/// Whether the encoder aims at a quality instead of a bitrate.
+pub fn quality_mode(p: Params, id: str) -> bool {
+    match id {
+        "x264" | "x265" => p.sel("Mode") == 1 || p.sel("Mode") == 2
+        "vvenc" => p.sel("Mode") == 1
+        "aom" => p.sel("RateMode") == 3
+        "rav1e" => p.sel("Mode") == 0
+        "nvenc" => p.sel("Mode") < 2
+        "vceenc" => p.sel("Mode") == 0
+        "qsvenc" => { let m = p.value_text("Mode"); m == "cqp" || m == "icq" || m == "la-icq" }
+        "ffmpeg" => !p.visible("Mode") || p.sel("Mode") == 0
+        "copy" | "command" => true
+        _ => is_svt(id) && p.sel("RateControlMode") == 0
+    }
+}
+
+/// The parameter that holds the encoder's own first-pass bitrate.
+pub fn bitrate_param(id: str) -> str { match id { "svtav1" | "svtav1_essential" | "svtav1_hdr" | "svtav1_psyex" | "svtav1_tritium" | "aom" | "vvenc" => "TargetBitrate", _ => "Bitrate" } }
+
+pub fn chunks(p: Params) -> u64 { if p.has("Chunks") { std.num.max(p.num("Chunks"), 1.0).to_u64() } else { 1 } }
+
+/// The extension of the encoder's output.
+pub fn out_ext(p: Params, id: str, muxer: str) -> str {
+    match id {
+        "x264" => if p.sel("Muxer") < 2 { "h264" } else { p.value_text("Muxer") }
+        "x265" => "hevc"
+        "vvenc" => "vvc"
+        "rav1e" => "ivf"
+        "aom" => if p.on("OutputIvf") { "ivf" } else if p.on("OutputObu") { "obu" } else { "webm" }
+        "nvenc" | "qsvenc" | "vceenc" => match p.value_text("Codec") { "h264" => "h264", "h265" | "hevc" => "hevc", "mpeg2" => "m2v", _ => { let e = rip.mux.ext(muxer); if e.is_empty() { "mkv" } else { e } } }
+        // Matroska keeps timestamps, which raw streams lose.
+        "ffmpeg" => match p.value_text("Codec") { "libxvid" | "mpeg4" => "avi", "prores" | "prores_ks" | "r210" | "v210" => "mov", "libtheora" => "ogg", "libvpx" | "libvpx-vp9" => "webm", _ => "mkv" }
+        "command" => p.str("Ext")
+        _ => if is_svt(id) { if p.has("WebM") && p.sel("WebM") == 1 { "webm" } else { "ivf" } } else { "mkv" }
+    }
+}
+
+fn customs(p: Params, id: str, pass: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.has("Custom") { out.push(p.str("Custom")) }
+    let many = passes(p, id).len() > 1
+    let extra = pass_custom(p, id, pass)
+    if many || id == "aom" { out.push(extra) }
+    out
+}
+fn pass_custom(p: Params, id: str, pass: u64) -> str {
+    let which = if pass == 1 { "CustomFirstPass" } else if id == "x265" { if pass == 2 { "CustomLastPass" } else { "CustomNthPass" } } else if pass == 3 && p.has("CustomThirdPass") { "CustomThirdPass" } else { "CustomSecondPass" }
+    if p.has(which) { p.str(which).trim() } else { "" }
+}
+fn taken(list: Vec<str>, switch: str) -> bool { for c in list { if mentions(c, switch) { return true } }; false }
+
+/// Part of the output, encoded on its own: frames `first..=last`, written with `name` in the file name.
+@derive(Eq, Show)
+pub struct Chunk { pub first: u64, pub last: u64, pub name: str }
+
+/// How many of `total` frames are encoded when the user skips some or sets a limit.
+pub fn encoded_frames(p: Params, total: u64) -> u64 {
+    let skip: f64 = 0.0
+    let len: f64 = 0.0
+    for id in ["Seek", "Skip", "FrameSkip", "FramesToBeSkipped"] { if p.has(id) { skip = std.num.max(p.num(id), 0.0) } }
+    for id in ["Frames", "Limit", "FramesToBeEncoded"] { if p.has(id) { len = p.num(id) } }
+    let left = std.num.max(total.to_f64() - skip, 0.0)
+    (if len > 0.0 { std.num.min(len, left) } else { left }).to_u64()
+}
+
+/// Splits the output into the chunks the project asks for.
+pub fn split(p: Params, frames: u64) -> Vec<Chunk> {
+    let n = std.num.min(chunks(p), std.num.max(frames, 1))
+    let out: Vec<Chunk> = []
+    if n < 2 { return out }
+    let len = frames / n
+    for i in 0..n { out.push(Chunk { first: i * len, last: if i + 1 == n { frames - 1 } else { (i + 1) * len - 1 }, name: "_chunk${i + 1}" }) }
+    out
+}
+
+/// Everything a command line is made from.
+pub struct Request {
+    pub project: rip.Project
+    pub tools: rip.tools.Tools
+    /// The filter script on disk, and its text with macros expanded.
+    pub script_path: str = ""
+    pub script_text: str = ""
+    pub pass: u64 = 1
+    pub chunk: Option<Chunk> = .None
+    pub out: str = ""
+}
+
+fn t(r: Request, name: str) -> str { esc(r.tools.path(name)) }
+fn null_file() -> str { if std.os.windows() { "NUL" } else { "/dev/null" } }
+
+/// The command that runs the filter script and writes the frames to a pipe, ending in ` | `.
+pub fn feed(r: Request, choice: str) -> str {
+    let script = esc(r.script_path)
+    match r.project.engine {
+        .FFmpeg => {
+            let graph: Vec<str> = []
+            if !r.script_text.trim().is_empty() { graph.push(r.script_text.trim()) }
+            if r.chunk is .Some(c) { graph.push("trim=start_frame=${c.first}:end_frame=${c.last + 1},setpts=PTS-STARTPTS") }
+            let vf = if graph.is_empty() { "" } else { " -vf ${quote(std.text.join(graph, ","))}" }
+            "${t(r, "ffmpeg")} -loglevel error -hide_banner -i ${esc(r.project.source)} -map 0:v:0$vf -f yuv4mpegpipe -strict -1 - | "
+        }
+        .VapourSynth => {
+            if choice.starts_with("ffmpeg") { return ffmpeg_reads_script(r, " -f vapoursynth") }
+            let part = match r.chunk { .Some(c) => " --start ${c.first} --end ${c.last}", .None => "" }
+            "${t(r, "vspipe")} $script - --container y4m$part | "
+        }
+        .AviSynth => {
+            if choice.starts_with("ffmpeg") || (choice == "automatic" && !r.tools.has("avs2pipemod")) { return ffmpeg_reads_script(r, " -f avisynth") }
+            let part = match r.chunk { .Some(c) => " -trim=${c.first},${c.last}", .None => "" }
+            "${t(r, "avs2pipemod")}$part -y4mp $script | "
+        }
+    }
+}
+/// The format has to be named: by its name alone, ffmpeg takes an `.avs` file for a video from an old game.
+fn ffmpeg_reads_script(r: Request, format: str) -> str {
+    let part = match r.chunk { .Some(c) => " -vf ${quote("trim=start_frame=${c.first}:end_frame=${c.last + 1},setpts=PTS-STARTPTS")}", .None => "" }
+    "${t(r, "ffmpeg")} -loglevel error -hide_banner$format -i ${esc(r.script_path)}$part -f yuv4mpegpipe -strict -1 - | "
+}
+
+fn pipe_choice(p: Params, engine: rip.Engine) -> str {
+    let id = if engine == .VapourSynth { "PipingToolVS" } else { "PipingToolAVS" }
+    if p.has(id) { p.value_text(id) } else { "automatic" }
+}
+
+/// Decodes the source on the GPU instead of running the script; only cropping still applies.
+fn hardware_feed(r: Request, how: str) -> str {
+    let p = r.project
+    let v = p.video()
+    let c = p.crop
+    let crop = c.any() && p.filter_on("Crop")
+    let src = esc(p.source)
+    if how == "qs" { return "${t(r, "QSVEncC")} -o - -c raw${if crop { " --crop ${c.left},${c.top},${c.right},${c.bottom}" } else { "" }} -i $src | " }
+    let api = if how == "ffqsv" { "qsv" } else if std.os.windows() { "dxva2" } else { "vaapi" }
+    let (w, h) = p.cropped()
+    let vf = if crop { " -vf \"crop=$w:$h:${c.left}:${c.top}\"" } else { "" }
+    "${t(r, "ffmpeg")} -loglevel error -hide_banner -threads 1 -hwaccel $api -i $src -map 0:v:0 -f yuv4mpegpipe -pix_fmt ${if v.bits >= 10 || p.out_bits >= 10 { "yuv420p10le" } else { "yuv420p" }} -strict -1$vf - | "
+}
+
+/// Whether the encoder reads the script file itself, which only patched x264 and x265 builds can.
+fn reads_script(p: Params, r: Request, id: str) -> bool {
+    r.project.engine != .FFmpeg && (id == "x264" || id == "x265") && p.ctx.variant != "Vanilla" && (pipe_choice(p, r.project.engine) == "automatic" || pipe_choice(p, r.project.engine) == "none")
+}
+
+fn stats(r: Request, suffix: str) -> str {
+    let name = match r.chunk { .Some(c) => c.name.clone(), .None => "" }
+    esc("${rip.files.stem(r.out)}$name$suffix")
+}
+
+/// The output file, with the chunk's name in it.
+pub fn out_file(r: Request) -> str {
+    match r.chunk { .Some(c) => "${rip.files.stem(r.out)}${c.name}.${rip.files.ext(r.out)}", .None => r.out.clone() }
+}
+
+/// Frame limits: a chunk's length, or the user's first frame and frame count.
+fn frame_args(p: Params, r: Request, seek_id: str, len_id: str, seek_sw: str, len_sw: str) -> str {
+    if r.chunk is .Some(c) { return " $len_sw${p.sep}${c.last - c.first + 1}" }
+    let seek = if p.has(seek_id) { std.num.max(p.num(seek_id), 0.0) } else { 0.0 }
+    let len = if p.has(len_id) { p.num(len_id) } else { 0.0 }
+    let total = r.project.out_frames.to_f64()
+    let s = if seek > 0.0 { " $seek_sw${p.sep}${fmt(seek)}" } else { "" }
+    if len > 0.0 { s.push(" $len_sw${p.sep}${fmt(len)}") } else if total > seek { s.push(" $len_sw${p.sep}${fmt(total - seek)}") }
+    s
+}
+
+fn rate(p: Params, r: Request, id: str) -> str { if r.pass == 1 { fmt(p.num(bitrate_param(id))) } else { "${r.project.bitrate}" } }
+
+/// The full command line for one pass. Macros such as `%source_name%` are still in it.
+pub fn command(input: Params, id: str, r: Request) -> str {
+    let p = input.clone_with_ctx(r.project)
+    refresh_defaults(mut p, id)
+    // rav1e takes 0 as "no bitrate" and then ignores the mode, so an unset field means the project's.
+    if id == "rav1e" && p.num("Bitrate") == 0.0 { p.set_num("Bitrate", std.num.min(r.project.bitrate.to_f64(), 9999.0)) }
+    let list = customs(p, id, r.pass)
+    let many = passes(p, id).len() > 1
+    let items = p.item_args(list)
+    let args = if items.is_empty() { "" } else { " $items" }
+    let pc = pass_custom(p, id, r.pass)
+    let extra = if (many || id == "aom") && !pc.is_empty() { " $pc" } else { "" }
+    let to = esc(out_file(r))
+    let exe = t(r, tool(id))
+    let decoder = if p.has("Decoder") { p.value_text("Decoder") } else { "script" }
+    let direct = reads_script(p, r, id)
+    let hw = decoder == "qs" || decoder == "ffqsv" || decoder == "ffdxva"
+    let head = if direct { "" } else if hw { hardware_feed(r, decoder) } else { feed(r, pipe_choice(p, r.project.engine)) }
+    match id {
+        "x264" | "x265" => {
+            let s = "$head$exe"
+            if many { s.push(" --pass ${r.pass}$extra") }
+            if id == "x265" && many && r.pass == 2 && p.has("ScenecutAwareQp") && !p.is_default("ScenecutAwareQp") { s.push(" --scenecut-aware-qp ${p.sel("ScenecutAwareQp")}") }
+            if id == "x265" && (p.on("MultiPassOptDistortion") || p.on("MultiPassOptAnalysis")) { s.push(" --analysis-reuse-file ${stats(r, ".analysis")}") }
+            match p.sel("Mode") {
+                1 => if !taken(list, "--qp") { s.push(" --qp ${fmt_int(p.num("Quant"))}") }
+                2 => if !p.is_default("Quant") && !taken(list, "--crf") { s.push(" --crf ${fmt(p.num("Quant"))}") }
+                _ => if !taken(list, "--bitrate") { s.push(" --bitrate ${rate(p, r, id)}") }
+            }
+            if id == "x265" && (!p.is_default("FoveaGazeX") || !p.is_default("FoveaGazeY")) { s.push(" ${p.help_sw("FoveaGazeX")} ${fmt(p.num("FoveaGazeX"))},${fmt(p.num("FoveaGazeY"))}") }
+            s.push(args)
+            if id == "x264" && !direct && !taken(list, "--demuxer") { s.push(" --demuxer ${if p.sel("Demuxer") > 0 { p.value_text("Demuxer") } else { "y4m" }}") }
+            if id == "x265" && !direct { s.push(" --y4m") }
+            if !taken(list, "--frames") { s.push(frame_args(p, r, "Seek", "Frames", "--seek", "--frames")) }
+            if many { s.push(" --stats ${stats(r, ".stats")}") }
+            s.push(" --output ${if many && r.pass != 2 { null_file() } else { to }}")
+            let src = if direct { esc(r.script_path) } else { "-" }
+            s.push(if id == "x265" { " --input $src" } else { " $src" })
+            s
+        }
+        "aom" => {
+            let s = "$head$exe${if many { " --passes=2 --pass=${r.pass}" } else { " --passes=1" }}$extra"
+            if p.sel("RateMode") >= 2 && !taken(list, "--cq-level") { s.push(" --cq-level=${fmt(p.num("CqLevel"))}") }
+            if p.sel("RateMode") != 3 && !taken(list, "--target-bitrate") { s.push(" --target-bitrate=${rate(p, r, id)}") }
+            if !taken(list, "--limit") { s.push(frame_args(p, r, "Skip", "Limit", "--skip", "--limit")) }
+            s.push("$args --disable-warning-prompt")
+            if many { s.push(" --fpf=${stats(r, ".fpf")}") }
+            "$s -o $to -"
+        }
+        "rav1e" => {
+            let s = "$head$exe"
+            if many { s.push(if r.pass == 1 { " --first-pass ${stats(r, ".stats")}" } else { " --second-pass ${stats(r, ".stats")}" }) }
+            "$s$args -y -o $to -"
+        }
+        "vvenc" => {
+            let s = "$head$exe --InputFile - --y4m --BitstreamFile ${if many && r.pass == 1 { null_file() } else { to }}"
+            if many { s.push(" --RCStatsFile ${stats(r, ".stats")} --NumPasses 2 --Pass ${r.pass}$extra") }
+            if r.chunk is .None {
+                let skip = p.num("FrameSkip")
+                if skip > 0.0 && !taken(list, "--FrameSkip") { s.push(" --FrameSkip ${fmt(skip)}") }
+                let n = p.num("FramesToBeEncoded")
+                if n > 0.0 && !taken(list, "--FramesToBeEncoded") { s.push(" --FramesToBeEncoded ${fmt(n)}") }
+            }
+            s.push(" --Size ${r.project.width}x${r.project.height}")
+            if p.sel("Mode") == 1 { if !p.is_default("Quant") && !taken(list, "--QP") { s.push(" --QP ${fmt_int(p.num("Quant"))}") } }
+            else if !taken(list, "--TargetBitrate") { s.push(" --TargetBitrate ${rate(p, r, id)}k") }
+            if r.project.opts.import_vui && !taken(list, "--Hdr") && !taken(list, "--Sdr") && !taken(list, "--ColourPrimaries") { s.push(vvenc_colours(r.project.video())) }
+            "$s$args"
+        }
+        "nvenc" | "qsvenc" | "vceenc" => rigaya(p, id, r, decoder, hw, head, exe, args, to)
+        "ffmpeg" => ffmpeg(p, r, decoder, args, to)
+        "command" => p.str("Custom")
+        "copy" => "${t(r, "ffmpeg")} -y -hide_banner -i ${esc(r.project.source)} -map 0:v:0 -an -sn -dn -c:v copy $to"
+        _ => {
+            let s = "$head$exe --input - --output $to"
+            if !taken(list, "--frames") { s.push(frame_args(p, r, "FramesToBeSkipped", "FramesToBeEncoded", "--skip", "--frames")) }
+            if many { s.push(" --pass ${r.pass} --stats ${stats(r, "_2pass.log")}$extra") }
+            if !taken(list, "--rc") { s.push(" --rc ${p.sel("RateControlMode")}") }
+            if p.sel("RateControlMode") == 0 {
+                let done = false
+                for q in ["ConstantRateFactor", "ConstantRateFactorLow", "ConstantRateFactorHigh", "ConstantQuantizationParameter", "QuantizationParameter", "QuantizationParameterLow", "QuantizationParameterHigh"] {
+                    if done || !p.has(q) || !p.visible(q) { continue }
+                    done = true
+                    let sw = p.help_sw(q)
+                    if !p.is_default(q) && !taken(list, sw) { s.push(" $sw ${fmt(p.num(q))}") }
+                }
+            } else if !taken(list, "--tbr") { s.push(" --tbr ${rate(p, r, id)}") }
+            "$s$args"
+        }
+    }
+}
+
+fn vvenc_colours(v: rip.media.Stream) -> str {
+    let s = ""
+    match v.primaries { "bt2020" | "bt709" => s.push(" --ColourPrimaries ${v.primaries}"), _ => {} }
+    match v.transfer { "smpte2084" | "bt709" | "arib-std-b67" => s.push(" --TransferCharacteristics ${v.transfer}"), _ => {} }
+    match v.matrix { "bt2020nc" | "bt709" => s.push(" --MatrixCoefficients ${v.matrix}"), _ => {} }
+    if !s.is_empty() { s = " --ColourDescriptionPresent 1$s" }
+    if v.transfer == "smpte2084" {
+        // The ten numbers of G(x,y)B(x,y)R(x,y)WP(x,y)L(max,min), without the letters.
+        let n: Vec<str> = []
+        for part in v.mastering.split(")") { let k = part.find("(") ?? 0; if k > 0 { n.push(part[k + 1..part.len()].clone()) } }
+        if n.len() == 5 { s.push(" --MasteringDisplayColourVolume ${std.text.join(n, ",")}") }
+        if v.max_cll > 0 && v.max_fall > 0 { s.push(" --MaxContentLightLevel ${v.max_cll},${v.max_fall}") }
+    }
+    s
+}
+
+fn qps(p: Params, one: str) -> str {
+    let three = p.on("QPAdvanced")
+    if three { "${fmt(p.num("QPI$one"))}:${fmt(p.num("QPP$one"))}:${fmt(p.num("QPB$one"))}" } else { fmt(p.num("QP$one")) }
+}
+
+fn rigaya(p: Params, id: str, r: Request, decoder: str, hw: bool, head: str, exe: str, args: str, to: str) -> str {
+    let pr = r.project
+    let script = decoder == "avs"
+    // These read AviSynth and VapourSynth scripts themselves; an FFmpeg graph has to be piped in.
+    // On Linux they look for script libraries that only developer packages install, so scripts are piped too.
+    let piped = hw || (script && (pr.engine == .FFmpeg || !std.os.windows()))
+    let s = if piped { "$head$exe --y4m" } else { exe.clone() }
+    if decoder == "avhw" { s.push(" --avhw") }
+    if decoder == "avsw" { s.push(" --avsw") }
+    if id == "qsvenc" {
+        let m = p.value_text("Mode")
+        s.push(match m {
+            "cqp" => " --cqp ${qps(p, "")}"
+            "icq" | "la-icq" => " --$m ${fmt_int(p.num("Quality"))}"
+            _ => " --$m ${rate(p, r, id)}"
+        })
+        if m == "cqp" && !(p.is_default("QPOffsetI") && p.is_default("QPOffsetP") && p.is_default("QPOffsetB")) { s.push(" --qp-offset ${fmt_int(p.num("QPOffsetI"))}:${fmt_int(p.num("QPOffsetP"))}:${fmt_int(p.num("QPOffsetB"))}") }
+    }
+    if id == "vceenc" {
+        s.push(match p.sel("Mode") {
+            0 => " --cqp ${qps(p, if p.sel("Codec") == 2 { "AV1" } else { "" })}"
+            1 => " --cbr ${rate(p, r, id)}", 2 => " --cbrhq ${rate(p, r, id)}", 3 => " --vbr ${rate(p, r, id)}", 4 => " --vbrhq ${rate(p, r, id)}", _ => " --qvbr ${rate(p, r, id)}"
+        })
+    }
+    s.push(args)
+    if !hw && pr.crop.any() && (pr.filter_on_named("Crop", "Hardware Encoder") || (!script && pr.filter_on("Crop"))) { s.push(" --crop ${pr.crop.left},${pr.crop.top},${pr.crop.right},${pr.crop.bottom}") }
+    if pr.filter_on_named("Resize", "Hardware Encoder") || (!script && pr.filter_on("Resize")) { s.push(" --output-res ${pr.width}x${pr.height}") }
+    if !script && !pr.ranges.is_empty() {
+        let parts: Vec<str> = []
+        for x in pr.ranges { parts.push("${x.start}:${x.end}") }
+        s.push(" --trim ${std.text.join(parts, ",")}")
+    }
+    if piped { s = known_colours(s, pr.video()) }
+    // NVEncC 9.46 writes wrong timestamps into MKV when it uses a single B-frame, as these presets do.
+    if id == "nvenc" && to.contains(".mkv") && p.value_text("Codec") != "av1" {
+        if s.contains(" --bframes 1 ") { s = s.replace(" --bframes 1 ", " --bframes 2 ") }
+        else if !s.contains(" --bframes ") { match p.value_text("Preset") { "performance" | "p2" | "p3" => s.push(" --bframes 2"), _ => {} } }
+    }
+    "$s -i ${if piped { "-" } else if script { esc(r.script_path) } else { esc(pr.source) }} -o $to"
+}
+
+/// `auto` colours need NVEncC and the others to open the source themselves. Piped pictures get the source's values.
+fn known_colours(line: str, v: rip.media.Stream) -> str {
+    let s = "$line "
+    for (sw, value) in [("--colormatrix", v.matrix.clone()), ("--colorprim", v.primaries.clone()), ("--transfer", v.transfer.clone()), ("--colorrange", if v.range == "tv" { "limited" } else if v.range == "pc" { "full" } else { "" })] {
+        s = s.replace(" $sw auto ", if value.is_empty() || value == "unknown" { " " } else { " $sw $value " })
+    }
+    s[0..s.len() - 1].clone()
+}
+
+fn ffmpeg(p: Params, r: Request, decoder: str, args: str, to: str) -> str {
+    let pr = r.project
+    let codec = p.value_text("Codec")
+    let vaapi = codec.ends_with("_vaapi")
+    let device = if vaapi { " -vaapi_device /dev/dri/renderD128" } else { "" }
+    let head = "${t(r, "ffmpeg")} -y -hide_banner$device"
+    let vf: Vec<str> = []
+    let src = "-i ${esc(pr.source)}"
+    let s = ""
+    // The GPUs encode H.264 with 8 bits only.
+    let deep = (codec == "h264_nvenc" || codec == "h264_qsv" || codec == "h264_amf") && (pr.out_bits > 8 || pr.video().bits > 8) && !args.contains("-pix_fmt")
+    if decoder == "-" && pr.engine == .FFmpeg {
+        // The same program filters and encodes, so no pipe is needed.
+        if !r.script_text.trim().is_empty() { vf.push(r.script_text.trim()) }
+        s = "$head $src -map 0:v:0"
+    } else if decoder == "-" { s = "${feed(r, pipe_choice(p, pr.engine))}$head -i -" }
+    else {
+        // These decoders skip the script, but an FFmpeg graph works on their pictures too.
+        if pr.engine == .FFmpeg { if !r.script_text.trim().is_empty() { vf.push(r.script_text.trim()) } }
+        else {
+            if !pr.ranges.is_empty() {
+                let parts: Vec<str> = []
+                for x in pr.ranges { parts.push("between(n,${x.start},${x.end})") }
+                vf.push("select='${std.text.join(parts, "+")}',setpts=N/FRAME_RATE/TB")
+            }
+            if pr.crop.any() && pr.filter_on("Crop") { let (w, h) = pr.cropped(); vf.push("crop=$w:$h:${pr.crop.left}:${pr.crop.top}") }
+            if pr.filter_on("Resize") { vf.push("scale=${pr.width}:${pr.height}") }
+        }
+        // Pictures can stay on the GPU when nothing but NVENC needs them.
+        let stay = codec.ends_with("_nvenc") && vf.is_empty()
+        if decoder == "cuda" && stay && deep { vf.push("scale_cuda=format=yuv420p"); deep = false }
+        let api = match decoder { "qsv" => " -hwaccel qsv", "dxva2" => if std.os.windows() { " -hwaccel dxva2" } else { " -hwaccel vaapi" }, "cuda" => if stay { " -hwaccel cuda -hwaccel_output_format cuda" } else { " -hwaccel cuda" }, _ => "" }
+        s = "$head$api $src -map 0:v:0"
+    }
+    if vaapi { vf.push("format=${if pr.out_bits >= 10 && codec != "h264_vaapi" { "p010" } else { "nv12" }}"); vf.push("hwupload") }
+    if !vf.is_empty() { s.push(" -vf ${quote(std.text.join(vf, ","))}") }
+    s.push(args)
+    if deep { s.push(" -pix_fmt nv12") }
+    if rip.calc.needs_ar_flag(pr) { s.push(" -aspect ${fixed(rip.calc.target_dar(pr), 6)}") }
+    let two = p.visible("Mode") && p.sel("Mode") == 2
+    if p.visible("Mode") && p.sel("Mode") > 0 { s.push(" -b:v ${pr.bitrate}k") }
+    if two { s.push(" -pass ${r.pass} -passlogfile ${stats(r, "_2pass")}") }
+    if codec == "libxvid" { s.push(" -tag:v xvid") }
+    if two && r.pass == 1 { "$s -an -f null ${null_file()}" } else { "$s -an $to" }
+}
+
+/// A copy of the parameters that knows the project's engine, size and aspect ratio.
+fn Params.clone_with_ctx(p: Params, project: rip.Project) -> Params {
+    let c = p.clone()
+    c.ctx.vapoursynth = project.engine == .VapourSynth
+    c.ctx.target_height = project.height
+    for d in p.defs { if d.switch == "--sar" { c.ctx.sar = rip.calc.sar_arg(project, p.str(d.id)) } }
+    c
+}

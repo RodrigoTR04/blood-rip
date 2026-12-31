@@ -1,0 +1,325 @@
+/// The encoder parameter engine: typed parameter tables, their values, and the arguments they
+/// produce. Each encoder is a table of [[rip.enc.Param]] plus a command-line builder.
+namespace rip.enc
+
+@derive(Copy, Eq, Show) pub enum Kind { Bool, Num, Opt, Str, Line }
+
+/// How a text value is quoted on the command line.
+@derive(Copy, Eq, Show) pub enum Quotes { Auto, Always, Never }
+
+/// One encoder parameter. `id` names it in code; `key` names it in saved projects.
+pub struct Param {
+    pub id: str
+    pub kind: Kind = .Bool
+    pub key: str = ""
+    pub path: str = ""
+    pub text: str = ""
+    pub help: str = ""
+    pub switch: str = ""
+    pub no_switch: str = ""
+    pub help_switch: str = ""
+    pub switches: Vec<str> = []
+    pub options: Vec<str> = []
+    pub values: Vec<str> = []
+    /// Starting value and encoder default. Bools use 0 and 1, options their index.
+    pub init: f64 = 0.0
+    pub def: f64 = 0.0
+    pub init_text: str = ""
+    pub def_text: str = ""
+    pub min: f64 = -1.0e300
+    pub max: f64 = 1.0e300
+    pub step: f64 = 1.0
+    pub decimals: u64 = 0
+    /// Write the option index (or 0/1 for a bool) instead of its text.
+    pub int_value: bool = false
+    pub always_on: bool = false
+    pub quotes: Quotes = .Auto
+    pub remove_space: bool = false
+    pub browse: bool = false
+    pub visible: Option<fn(Params) -> bool> = .None
+    pub args: Option<fn(Params) -> str> = .None
+    /// Runs after the user changes this parameter.
+    pub changed: Option<fn(mut Params) -> ()> = .None
+    /// Reads an imported switch: `(params, switch, argument)`.
+    pub import: Option<fn(mut Params, str, str) -> ()> = .None
+}
+
+/// Facts about the project that parameter rules read.
+pub struct Ctx {
+    pub vapoursynth: bool = false
+    pub target_height: u64 = 1080
+    /// The installed build of the encoder, such as `Vanilla`, `Patman` or `Hdr`.
+    pub variant: str = "Vanilla"
+    /// The `--sar` value the project asks for, or empty.
+    pub sar: str = ""
+}
+
+pub struct Params {
+    pub title: str = ""
+    pub sep: str = " "
+    pub defs: Vec<Param> = []
+    pub ctx: Ctx = Ctx {}
+    index: Map<str, u64> = Map.new()
+    nums: Map<str, f64> = Map.new()
+    texts: Map<str, str> = Map.new()
+}
+
+pub fn Params.new(title: str, sep: str, move defs: Vec<Param>) -> Params {
+    let index: Map<str, u64> = Map.new()
+    for i in 0..defs.len() { index.insert(defs[i].id.clone(), i) }
+    Params { title: title.clone(), sep: sep.clone(), defs, index }
+}
+
+/// The position of `id`. A wrong id is a programming error, so it traps.
+pub fn Params.at(p: Params, id: str) -> u64 {
+    match p.index.get_view_str(id) {
+        .Some(i) => i
+        .None => { assert false; 0 }
+    }
+}
+
+pub fn Params.has(p: Params, id: str) -> bool { p.index.get_view_str(id).is_some() }
+
+pub fn Params.num(p: Params, id: str) -> f64 {
+    if p.nums.get_view_str(id) is .Some(v) { return v }
+    p.defs[p.at(id)].init
+}
+
+pub fn Params.on(p: Params, id: str) -> bool { p.num(id) != 0.0 }
+
+/// The chosen option index, kept inside the option list.
+pub fn Params.sel(p: Params, id: str) -> i64 {
+    let n = p.defs[p.at(id)].options.len().to_i64()
+    std.num.clamp(p.num(id).to_i64(), 0, std.num.max(n - 1, 0))
+}
+
+pub fn Params.str(p: Params, id: str) -> str {
+    if p.texts.get_view_str(id) is .Some(v) { return v.to_owned() }
+    p.defs[p.at(id)].init_text.clone()
+}
+
+pub fn Params.d_num(p: Params, id: str) -> f64 { p.defs[p.at(id)].def }
+pub fn Params.d_on(p: Params, id: str) -> bool { p.d_num(id) != 0.0 }
+pub fn Params.d_sel(p: Params, id: str) -> i64 { p.d_num(id).to_i64() }
+pub fn Params.d_str(p: Params, id: str) -> str { p.defs[p.at(id)].def_text.clone() }
+pub fn Params.i_num(p: Params, id: str) -> f64 { p.defs[p.at(id)].init }
+pub fn Params.i_sel(p: Params, id: str) -> i64 { p.defs[p.at(id)].init.to_i64() }
+
+/// Stores a value; a value equal to the starting one is dropped, so saved projects stay small.
+pub fn Params.set_num(mut p: Params, id: str, v: f64) {
+    if p.defs[p.at(id)].init == v { let _ = p.nums.remove(id.clone()) } else { p.nums.insert(id.clone(), v) }
+}
+pub fn Params.set_on(mut p: Params, id: str, v: bool) { p.set_num(id, if v { 1.0 } else { 0.0 }) }
+pub fn Params.set_sel(mut p: Params, id: str, v: i64) { p.set_num(id, v.to_f64()) }
+pub fn Params.set_str(mut p: Params, id: str, v: str) {
+    if p.defs[p.at(id)].init_text == v { let _ = p.texts.remove(id.clone()) } else { p.texts.insert(id.clone(), v.clone()) }
+}
+
+pub fn Params.setd_num(mut p: Params, id: str, v: f64) { let i = p.at(id); p.defs[i].def = v }
+pub fn Params.setd_on(mut p: Params, id: str, v: bool) { p.setd_num(id, if v { 1.0 } else { 0.0 }) }
+pub fn Params.setd_sel(mut p: Params, id: str, v: i64) { p.setd_num(id, v.to_f64()) }
+
+/// Sets a value the way a user does: within its range, running its `changed` rule.
+pub fn Params.choose(mut p: Params, id: str, v: f64) {
+    let i = p.at(id)
+    p.set_num(id, std.num.clamp(v, p.defs[i].min, p.defs[i].max))
+    p.fire(id)
+}
+pub fn Params.choose_sel(mut p: Params, id: str, v: i64) { p.choose(id, v.to_f64()) }
+
+pub fn Params.fire(mut p: Params, id: str) {
+    let f = p.defs[p.at(id)].changed
+    if f is .Some(run) { run(mut p) }
+}
+
+pub fn Params.is_default(p: Params, id: str) -> bool {
+    let i = p.at(id)
+    if p.defs[i].kind == .Str { p.str(id) == p.defs[i].def_text } else { p.num(id) == p.defs[i].def }
+}
+
+pub fn Params.visible(p: Params, id: str) -> bool {
+    match p.defs[p.at(id)].visible { .Some(f) => f(p), .None => true }
+}
+
+pub fn Params.option_text(p: Params, id: str) -> str {
+    let i = p.at(id)
+    if p.defs[i].options.is_empty() { return "" }
+    p.defs[i].options[p.sel(id).to_u64()].clone()
+}
+
+/// The chosen option as the encoder spells it.
+pub fn Params.value_text(p: Params, id: str) -> str {
+    let i = p.at(id)
+    if p.defs[i].values.is_empty() { return squash(p.option_text(id)) }
+    p.defs[i].values[p.sel(id).to_u64()].clone()
+}
+
+pub fn Params.sw(p: Params, id: str) -> str { p.defs[p.at(id)].switch.clone() }
+pub fn Params.help_sw(p: Params, id: str) -> str { p.defs[p.at(id)].help_switch.clone() }
+pub fn Params.lo(p: Params, id: str) -> f64 { p.defs[p.at(id)].min }
+pub fn Params.hi(p: Params, id: str) -> f64 { p.defs[p.at(id)].max }
+
+/// Lower case without spaces, as in `Very Fast` -> `veryfast`.
+pub fn squash(s: str) -> str { std.text.ascii_lower_str(s).replace(" ", "") }
+
+/// A number as encoders read it: `23`, `0.6`, never `23.0`.
+pub fn fmt(x: f64) -> str {
+    let s = "$x"
+    if s.ends_with(".0") { return s[0..s.len() - 2].clone() }
+    s
+}
+pub fn fmt_int(x: f64) -> str { "${round_even(x)}" }
+
+/// Rounds half to even, as `CInt` does.
+pub fn round_even(x: f64) -> i64 {
+    let lo = std.f64.floor(x)
+    let d = x - lo
+    let n = lo.to_i64()
+    if d > 0.5 || (d == 0.5 && n % 2 != 0) { n + 1 } else { n }
+}
+
+/// A fixed number of decimals, as in `23.976024`.
+pub fn fixed(x: f64, places: u64) -> str {
+    let scale: f64 = 1.0
+    for _ in 0..places { scale = scale * 10.0 }
+    let neg = x < 0.0
+    let n = std.f64.floor((if neg { 0.0 - x } else { x }) * scale + 0.5).to_u64()
+    let s = scale.to_u64()
+    let frac = "${n % s}"
+    let out = if neg && n > 0 { "-${n / s}" } else { "${n / s}" }
+    if places > 0 {
+        out.push(".")
+        for _ in frac.len()..places { out.push("0") }
+        out.push(frac)
+    }
+    out
+}
+
+/// Quotes `s` for `sh` when it needs it. Quoted text is literal: `$`, backquotes, quotes and
+/// backslashes from a file name never reach the shell as syntax.
+pub fn esc(s: str) -> str {
+    let plain = !s.is_empty()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == '/' || c == '.' || c == '_' || c == '-' || c == '+' || c == ':' || c == ',' || c == '=' || c == '%' || c == '@'
+        if !ok { plain = false }
+    }
+    if plain { s.clone() } else { quote(s) }
+}
+
+pub fn quote(s: str) -> str {
+    let out = "\""
+    out.push(s.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "\\$$").replace("`", "\\`"))
+    out.push("\"")
+    out
+}
+
+pub fn trim_comma(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() && s.byte(i) == ',' { i += 1 }
+    s[i..s.len()].clone()
+}
+
+pub fn trim_comma_end(s: str) -> str {
+    let n = s.len()
+    while n > 0 && s.byte(n - 1) == ',' { n -= 1 }
+    s[0..n].clone()
+}
+
+fn join_arg(p: Params, switch: str, v: str) -> str {
+    if v.trim().is_empty() { switch.clone() } else { "$switch${p.sep}$v" }
+}
+
+/// What parameter `i` adds to the command line, or nothing.
+pub fn Params.arg_of(p: Params, i: u64) -> str {
+    let d = p.defs[i]
+    if d.path.is_empty() || !p.visible(d.id) { return "" }
+    if d.args is .Some(f) { return f(p).trim() }
+    match d.kind {
+        .Line => ""
+        .Bool => {
+            let v = p.on(d.id)
+            if v == (d.def != 0.0) { return "" }
+            if d.int_value { return if d.switch.is_empty() { "" } else { join_arg(p, d.switch, if v { "1" } else { "0" }) } }
+            if v { d.switch.clone() } else { d.no_switch.clone() }
+        }
+        .Num => {
+            if d.switch.is_empty() || (p.num(d.id) == d.def && !d.always_on) { return "" }
+            "${d.switch}${p.sep}${fmt(p.num(d.id))}"
+        }
+        .Opt => {
+            if p.num(d.id) == d.def && !d.always_on { return "" }
+            if !d.values.is_empty() {
+                let v = p.value_text(d.id)
+                if v.starts_with("--") { return v }
+                return if d.switch.is_empty() { "" } else { join_arg(p, d.switch, v) }
+            }
+            if d.switch.is_empty() { return "" }
+            join_arg(p, d.switch, if d.int_value { "${p.sel(d.id)}" } else { p.value_text(d.id) })
+        }
+        .Str => {
+            let v = p.str(d.id)
+            if d.remove_space { v = v.replace(" ", "") }
+            if v.is_empty() || v == d.def_text { return "" }
+            let q = match d.quotes { .Auto => esc(v), .Always => quote(v), .Never => v.clone() }
+            if d.switch.is_empty() { return if d.always_on { q } else { "" } }
+            "${d.switch}${p.sep}$q"
+        }
+    }
+}
+
+/// Every switch a parameter answers to, without repeats.
+pub fn Param.all_switches(d: Param) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in [d.switch.clone(), d.no_switch.clone(), d.help_switch.clone()] {
+        if !s.is_empty() && !out.contains(s) { out.push(s.clone()) }
+    }
+    for s in d.switches { if !s.is_empty() && !out.contains(s) { out.push(s.clone()) } }
+    out
+}
+
+/// Whether hand-written `custom` text already sets `switch`.
+pub fn mentions(custom: str, switch: str) -> bool {
+    !switch.is_empty() && (custom.contains("$switch ") || custom.contains("$switch\n") || custom.ends_with(switch))
+}
+
+/// All parameter arguments, except those the custom texts override.
+pub fn Params.item_args(p: Params, customs: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for i in 0..p.defs.len() {
+        let a = p.arg_of(i)
+        if a.is_empty() { continue }
+        let taken = false
+        for s in p.defs[i].all_switches() { for c in customs { if mentions(c, s) { taken = true } } }
+        if !taken { out.push(a) }
+    }
+    std.text.join(out, " ")
+}
+
+/// Saved values: `(key, value)` for everything that differs from its starting value.
+pub fn Params.saved(p: Params) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for d in p.defs {
+        if d.kind == .Str {
+            if p.texts.get_view_str(d.id) is .Some(v) { out.push((d.key.clone(), v.to_owned())) }
+        } else if p.nums.get_view_str(d.id) is .Some(v) { out.push((d.key.clone(), fmt(v))) }
+    }
+    out
+}
+
+/// Restores [[rip.enc.Params.saved]]. Returns the keys this encoder doesn't have.
+pub fn Params.restore(mut p: Params, saved: Vec<(str, str)>) -> Vec<str> {
+    let unknown: Vec<str> = []
+    for (key, value) in saved {
+        let hit = false
+        for i in 0..p.defs.len() {
+            if hit || p.defs[i].key != key { continue }
+            let id = p.defs[i].id.clone()
+            if p.defs[i].kind == .Str { p.set_str(id, value); hit = true }
+            else if (try std.num.parse_f64(value)) is .Ok(v) { p.set_num(id, v); hit = true }
+        }
+        if !hit { unknown.push(key.clone()) }
+    }
+    unknown
+}

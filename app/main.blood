@@ -1,0 +1,63 @@
+/// The window. With arguments that aren't a project it is the command-line tool and the worker.
+namespace app
+
+const TITLE: str = "Blood Rip"
+
+fn is_command(args: Vec<str>) -> bool { !args.is_empty() && !args[0].starts_with("--headless") && args[0] != "--page" && args[0] != "--compare" && args[0] != "--disc" && !is_project(args[0]) }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
+        let args = std.os.args()
+        if is_command(args) { rip.cli.run(args) } else { window(args) }
+    }
+}
+
+fn window(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+    let file = ""
+    let page: Page = .Main
+    for i in 0..args.len() {
+        if is_project(args[i]) { file = args[i].clone() }
+        if args[i] == "--page" && i + 1 < args.len() { for (p, n) in PAGES { if n == args[i + 1] { page = p } } }
+    }
+    let s = State.start(rip.store.config_dir(), std.sys.Process.self_path() ?? "blood-rip", file)
+    s.pid = std.sys.Process.pid()
+    if !file.is_empty() { s.show_frame() }
+    s.page = page
+    // `--compare A B ...` and `--disc PATH` open those pages directly.
+    if args.len() > 1 && args[0] == "--compare" { let l: Vec<str> = []; for i in 1..args.len() { if args[i].starts_with("--") { break }; l.push(args[i].clone()) }; s.compare_files(l) }
+    if args.len() > 1 && args[0] == "--disc" { s.scan_disc(args[1]) }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    // A snapshot run draws its frames at once, so the picture has to be there before it starts.
+    if args.contains("--headless-render") { for _ in 0..100 { if !s.busy.is_empty() { std.sys.Clock.sleep(std.time.millis(100)); s.collect() } } }
+    while r.next(mut s,
+        { s, mut sh => sh.window(ui.app.MAIN, "${if s.p.source.is_empty() { "" } else { "${rip.files.name(s.p.source)} - " }}$TITLE", 1120.0, 780.0); sh.every("tick", std.time.millis(if s.busy.is_empty() && !s.working() { 500 } else { 150 }), .Tick) },
+        { _, s, mut v => draw(s, mut v) },
+        { mut s, move m, mut c => { s.update(m); if s.quit { c.quit() } } }) {
+        if !s.uploads.is_empty() { show(mut r, mut s) }
+    }
+    let c = rip.runner.Ctx { dir: "${s.dir}/helper", log: "${s.dir}/helper.log" }
+    rip.job.events(c, s.set, rip.macros.Env { project: s.p.clone(), tools: s.set.tools.clone(), settings_dir: s.dir.clone() }, "Application Exit")
+    if r.open_error_count() > 0 { 2 } else { 0 }
+}
+
+/// Puts pictures that helper processes have made on screen, in place of the last ones.
+fn show(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    let list = std.mem.replace(mut s.uploads, [])
+    for (to, file, w, h) in list {
+        let data = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => continue }
+        let _: Option<()> = try std.sys.Fs.remove(file)
+        if data.len() != w * h * 4 { continue }
+        let .Some(ix) = r.find_slot(ui.app.MAIN) else { return }
+        let slot = r.take_slot(ix)
+        if move slot is .Some(win) {
+            if to == "main" { s.image = win.sh.replace_image(s.image, data.view_of(), w, h) }
+            else {
+                let i = std.num.parse_u64(to) ?? 0
+                if i < s.rivals.len() { let old = s.rivals[i].image; s.rivals[i].image = win.sh.replace_image(old, data.view_of(), w, h); s.rivals[i].w = w; s.rivals[i].h = h }
+            }
+            r.restore_slot(ix, move win)
+        }
+    }
+    r.invalidate(ui.app.MAIN)
+}

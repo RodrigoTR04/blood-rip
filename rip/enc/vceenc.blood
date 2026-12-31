@@ -1,0 +1,1494 @@
+/// VCEEncC parameters, translated from StaxRip's `EncoderParams`.
+namespace rip.enc.vceenc
+
+pub fn defs() -> Vec<rip.enc.Param> {
+    let d: Vec<rip.enc.Param> = Vec.with_capacity(328)
+    defs_0(mut d)
+    defs_1(mut d)
+    defs_2(mut d)
+    defs_3(mut d)
+    defs_4(mut d)
+    defs_5(mut d)
+    defs_6(mut d)
+    defs_7(mut d)
+    defs_8(mut d)
+    d
+}
+
+fn defs_0(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "Codec", kind: .Opt, key: "--codec", path: "Basic", text: "Codec", switch: "--codec", help_switch: "--codec", options: ["H.264", "H.265", "AV1"], values: ["h264", "hevc", "av1"] })
+    d.push(rip.enc.Param { id: "Mode", kind: .Opt, key: "Mode", path: "Basic", text: "Mode", options: ["CQP - Constant QP", "CBR - Constant Bitrate", "CBRHQ - High Quality Constant Bitrate", "VBR - Variable Bitrate", "VBRHQ - High Quality Variable Bitrate", "QVBR - Quality-Defined Variable Bitrate"] })
+    d.push(rip.enc.Param { id: "OutputDepth", kind: .Opt, key: "--output-depth", path: "Basic", text: "Depth", switch: "--output-depth", help_switch: "--output-depth", options: ["8-Bit", "10-Bit"], values: ["8", "10"] })
+    d.push(rip.enc.Param { id: "--preset", kind: .Opt, key: "--preset", path: "Basic", text: "Preset", switch: "--preset", help_switch: "--preset", options: ["Fast", "Balanced", "Slow", "Slower"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "profile264", kind: .Opt, key: "profile264", path: "Basic", text: "Profile", switch: "--profile", help_switch: "--profile", options: ["Automatic", "Baseline", "Main", "High", "High444"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "h264") }) })
+    d.push(rip.enc.Param { id: "profile265", kind: .Opt, key: "profile265", path: "Basic", text: "Profile", switch: "--profile", help_switch: "--profile", options: ["Automatic", "Main", "Main10", "Main444"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "hevc") }) })
+    d.push(rip.enc.Param { id: "profileAV1", kind: .Opt, key: "profileAV1", path: "Basic", text: "Profile", switch: "--profile", help_switch: "--profile", options: ["Automatic", "Main"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "av1") }) })
+    d.push(rip.enc.Param { id: "LevelH264", kind: .Opt, key: "LevelH264", path: "Basic", text: "Level", switch: "--level", help_switch: "--level", options: ["Unrestricted", "1", "1.1", "1.2", "1.3", "2", "2.1", "2.2", "3", "3.1", "3.2", "4", "4.1", "4.2", "5", "5.1", "5.2"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "h264") }) })
+    d.push(rip.enc.Param { id: "LevelH265", kind: .Opt, key: "LevelH265", path: "Basic", text: "Level", switch: "--level", help_switch: "--level", options: ["Unrestricted", "1", "2", "2.1", "3", "3.1", "4", "4.1", "5", "5.1", "5.2", "6", "6.1", "6.2"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "hevc") }) })
+    d.push(rip.enc.Param { id: "LevelAV1", kind: .Opt, key: "LevelAV1", path: "Basic", text: "Level", switch: "--level", help_switch: "--level", options: ["Unrestricted", "2", "2.1", "2.2", "2.3", "3", "3.1", "3.2", "3.3", "4", "4.1", "4.2", "4.3", "5", "5.1", "5.2", "5.3", "6", "6.1", "6.2", "6.3", "7", "7.1", "7.2", "7.3"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "av1") }) })
+    d.push(rip.enc.Param { id: "--tier", kind: .Opt, key: "--tier", path: "Basic", text: "Tier", switch: "--tier", help_switch: "--tier", options: ["Main", "High"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "hevc") }) })
+    d.push(rip.enc.Param { id: "QPAdvanced", key: "Show advanced QP settings", path: "Basic", text: "Show advanced QP settings", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") == 0) }) })
+    d.push(rip.enc.Param { id: "QP", kind: .Num, key: "QP", path: "Basic", text: "QP", help_switch: "--cqp", switches: ["--cqp"], init: 18.0, def: 18.0, min: 0.0, max: 63.0, visible: .Some({ (p: rip.enc.Params) -> bool => (((p.sel("Mode") == 0) && (p.sel("Codec") != 2)) && !(p.on("QPAdvanced") && p.visible("QPAdvanced"))) }) })
+    d.push(rip.enc.Param { id: "QPAV1", kind: .Num, key: "QPAV1", path: "Basic", text: "QP", help_switch: "--cqp", switches: ["--cqp"], init: 50.0, def: 50.0, min: 0.0, max: 255.0, visible: .Some({ (p: rip.enc.Params) -> bool => (((p.sel("Mode") == 0) && (p.sel("Codec") == 2)) && !(p.on("QPAdvanced") && p.visible("QPAdvanced"))) }) })
+    d.push(rip.enc.Param { id: "QPI", kind: .Num, key: "QP I", path: "Basic", text: "QP I", help_switch: "--cqp", switches: ["--cqp"], init: 18.0, def: 18.0, min: 0.0, max: 63.0, visible: .Some({ (p: rip.enc.Params) -> bool => (((p.sel("Codec") != 2) && p.on("QPAdvanced")) && p.visible("QPAdvanced")) }) })
+    d.push(rip.enc.Param { id: "QPIAV1", kind: .Num, key: "QPIAV1", path: "Basic", text: "QP I", help_switch: "--cqp", switches: ["--cqp"], init: 50.0, def: 50.0, min: 0.0, max: 255.0, visible: .Some({ (p: rip.enc.Params) -> bool => (((p.sel("Codec") == 2) && p.on("QPAdvanced")) && p.visible("QPAdvanced")) }) })
+    d.push(rip.enc.Param { id: "QPP", kind: .Num, key: "QP P", path: "Basic", text: "QP P", help_switch: "--cqp", switches: ["--cqp"], init: 20.0, def: 20.0, min: 0.0, max: 63.0, visible: .Some({ (p: rip.enc.Params) -> bool => (((p.sel("Codec") != 2) && p.on("QPAdvanced")) && p.visible("QPAdvanced")) }) })
+    d.push(rip.enc.Param { id: "QPPAV1", kind: .Num, key: "QPPAV1", path: "Basic", text: "QP P", help_switch: "--cqp", switches: ["--cqp"], init: 70.0, def: 70.0, min: 0.0, max: 255.0, visible: .Some({ (p: rip.enc.Params) -> bool => (((p.sel("Codec") == 2) && p.on("QPAdvanced")) && p.visible("QPAdvanced")) }) })
+    d.push(rip.enc.Param { id: "QPB", kind: .Num, key: "QP B", path: "Basic", text: "QP B", help_switch: "--cqp", switches: ["--cqp"], init: 24.0, def: 24.0, min: 0.0, max: 63.0, visible: .Some({ (p: rip.enc.Params) -> bool => (((p.sel("Codec") != 2) && p.on("QPAdvanced")) && p.visible("QPAdvanced")) }) })
+    d.push(rip.enc.Param { id: "QPBAV1", kind: .Num, key: "QPBAV1", path: "Basic", text: "QP B", help_switch: "--cqp", switches: ["--cqp"], init: 100.0, def: 100.0, min: 0.0, max: 255.0, visible: .Some({ (p: rip.enc.Params) -> bool => (((p.sel("Codec") == 2) && p.on("QPAdvanced")) && p.visible("QPAdvanced")) }) })
+    d.push(rip.enc.Param { id: "Bitrate", kind: .Num, key: "Bitrate--bitrate", path: "Basic", text: "Bitrate", help_switch: "--bitrate", init: 5000.0, def: 5000.0, min: 0.0, max: 1000000.0, step: 100.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") > 0) }) })
+    d.push(rip.enc.Param { id: "QvbrQuality", kind: .Num, key: "--qvbr-quality", path: "Basic", text: "QVBR Quality", switch: "--qvbr-quality", help_switch: "--qvbr-quality", init: 28.0, def: 28.0, min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") == 5) }) })
+    d.push(rip.enc.Param { id: "--slices", kind: .Num, key: "--slices", path: "Slice Decision", text: "Slices", switch: "--slices", help_switch: "--slices", init: 1.0, def: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") != "av1") }) })
+    d.push(rip.enc.Param { id: "--bframes", kind: .Num, key: "--bframes", path: "Slice Decision", text: "B-Frames", switch: "--bframes", help_switch: "--bframes", min: 0.0, max: 16.0 })
+    d.push(rip.enc.Param { id: "--ref", kind: .Num, key: "--ref", path: "Slice Decision", text: "Ref Frames", switch: "--ref", help_switch: "--ref", min: 0.0, max: 16.0 })
+    d.push(rip.enc.Param { id: "--gop-len", kind: .Num, key: "--gop-len", path: "Slice Decision", text: "GOP Length", switch: "--gop-len", help_switch: "--gop-len", min: 0.0, max: 2147483647.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "--ltr", kind: .Num, key: "--ltr", path: "Slice Decision", text: "LTR Frames", switch: "--ltr", help_switch: "--ltr", min: 0.0, max: 2147483647.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "--adapt-minigop", key: "--adapt-minigop", path: "Slice Decision", text: "Adapt MiniGop", switch: "--adapt-minigop", help_switch: "--adapt-minigop", visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("Codec") == "h264") || (p.value_text("Codec") == "av1")) }) })
+    d.push(rip.enc.Param { id: "--b-pyramid", key: "--b-pyramid", path: "Slice Decision", text: "B-Pyramid", switch: "--b-pyramid", help_switch: "--b-pyramid" })
+    d.push(rip.enc.Param { id: "--max-bitrate", kind: .Num, key: "--max-bitrate", path: "Rate Control", text: "Max Bitrate", switch: "--max-bitrate", help_switch: "--max-bitrate", min: 0.0, max: 2147483647.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "--vbv-bufsize", kind: .Num, key: "--vbv-bufsize", path: "Rate Control", text: "VBV Bufsize", switch: "--vbv-bufsize", help_switch: "--vbv-bufsize", min: 0.0, max: 500000.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "QPMaxAdvanced", key: "Show advanced Maximum QP settings", path: "Rate Control", text: "Show advanced Maximum QP settings" })
+    d.push(rip.enc.Param { id: "QPMax8", kind: .Num, key: "--qp-max", path: "Rate Control", text: "Maximum QP", switch: "--qp-max", help_switch: "--qp-max", init: 51.0, def: 51.0, min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((!p.on("QPMaxAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 0)) }), import: .Some(import_qp_max_args) })
+    d.push(rip.enc.Param { id: "QPMax8I", kind: .Num, key: "Maximum QP I--qp-max", path: "Rate Control", text: "Maximum QP I", help_switch: "--qp-max", init: 51.0, def: -1.0, min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMaxAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 0)) }), args: .Some({ (p: rip.enc.Params) -> str => get_qp_max_args(p) }), import: .Some(import_qp_max_args) })
+    d.push(rip.enc.Param { id: "QPMax8P", kind: .Num, key: "Maximum QP P--qp-max", path: "Rate Control", text: "Maximum QP P", help_switch: "--qp-max", init: 51.0, def: -1.0, min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMaxAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 0)) }) })
+    d.push(rip.enc.Param { id: "QPMax8B", kind: .Num, key: "Maximum QP B--qp-max", path: "Rate Control", text: "Maximum QP B", help_switch: "--qp-max", init: 51.0, def: -1.0, min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMaxAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 0)) }) })
+    d.push(rip.enc.Param { id: "QPMax10", kind: .Num, key: "QPMax10", path: "Rate Control", text: "Maximum QP", switch: "--qp-max", help_switch: "--qp-max", init: 63.0, def: 63.0, min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((!p.on("QPMaxAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 1)) }), import: .Some(import_qp_max_args) })
+    d.push(rip.enc.Param { id: "QPMax10I", kind: .Num, key: "QPMax10I", path: "Rate Control", text: "Maximum QP I", help_switch: "--qp-max", init: 63.0, def: -1.0, min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMaxAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 1)) }), args: .Some({ (p: rip.enc.Params) -> str => get_qp_max_args(p) }), import: .Some(import_qp_max_args) })
+    d.push(rip.enc.Param { id: "QPMax10P", kind: .Num, key: "QPMax10P", path: "Rate Control", text: "Maximum QP P", help_switch: "--qp-max", init: 63.0, def: -1.0, min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMaxAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 1)) }) })
+    d.push(rip.enc.Param { id: "QPMax10B", kind: .Num, key: "QPMax10B", path: "Rate Control", text: "Maximum QP B", help_switch: "--qp-max", init: 63.0, def: -1.0, min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMaxAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 1)) }) })
+}
+
+fn defs_1(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "QPMaxAV1", kind: .Num, key: "QPMaxAV1", path: "Rate Control", text: "Maximum QP", switch: "--qp-max", help_switch: "--qp-max", init: 255.0, def: 255.0, min: 0.0, max: 255.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (!p.on("QPMaxAdvanced") && (p.sel("Codec") == 2)) }), import: .Some(import_qp_max_args) })
+    d.push(rip.enc.Param { id: "QPMaxAV1I", kind: .Num, key: "QPMaxAV1I", path: "Rate Control", text: "Maximum QP I", help_switch: "--qp-max", init: 255.0, def: -1.0, min: 0.0, max: 255.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.on("QPMaxAdvanced") && (p.sel("Codec") == 2)) }), args: .Some({ (p: rip.enc.Params) -> str => get_qp_max_args(p) }), import: .Some(import_qp_max_args) })
+    d.push(rip.enc.Param { id: "QPMaxAV1P", kind: .Num, key: "QPMaxAV1P", path: "Rate Control", text: "Maximum QP P", help_switch: "--qp-max", init: 255.0, def: -1.0, min: 0.0, max: 255.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.on("QPMaxAdvanced") && (p.sel("Codec") == 2)) }) })
+    d.push(rip.enc.Param { id: "QPMaxAV1B", kind: .Num, key: "QPMaxAV1B", path: "Rate Control", text: "Maximum QP B", help_switch: "--qp-max", init: 255.0, def: -1.0, min: 0.0, max: 255.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.on("QPMaxAdvanced") && (p.sel("Codec") == 2)) }) })
+    d.push(rip.enc.Param { id: "QPMinAdvanced", key: "Show advanced Minimum QP settings", path: "Rate Control", text: "Show advanced Minimum QP settings" })
+    d.push(rip.enc.Param { id: "QPMin8", kind: .Num, key: "--qp-min", path: "Rate Control", text: "Minimum QP", switch: "--qp-min", help_switch: "--qp-min", min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((!p.on("QPMinAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 0)) }), import: .Some(import_qp_min_args) })
+    d.push(rip.enc.Param { id: "QPMin8I", kind: .Num, key: "Minimum QP I--qp-min", path: "Rate Control", text: "Minimum QP I", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMinAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 0)) }), args: .Some({ (p: rip.enc.Params) -> str => get_qp_min_args(p) }), import: .Some(import_qp_min_args) })
+    d.push(rip.enc.Param { id: "QPMin8P", kind: .Num, key: "Minimum QP P--qp-min", path: "Rate Control", text: "Minimum QP P", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMinAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 0)) }) })
+    d.push(rip.enc.Param { id: "QPMin8B", kind: .Num, key: "Minimum QP B--qp-min", path: "Rate Control", text: "Minimum QP B", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 51.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMinAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 0)) }) })
+    d.push(rip.enc.Param { id: "QPMin10", kind: .Num, key: "QPMin10", path: "Rate Control", text: "Minimum QP", switch: "--qp-min", help_switch: "--qp-min", min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((!p.on("QPMinAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 1)) }), import: .Some(import_qp_min_args) })
+    d.push(rip.enc.Param { id: "QPMin10I", kind: .Num, key: "QPMin10I", path: "Rate Control", text: "Minimum QP I", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMinAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 1)) }), args: .Some({ (p: rip.enc.Params) -> str => get_qp_min_args(p) }), import: .Some(import_qp_min_args) })
+    d.push(rip.enc.Param { id: "QPMin10P", kind: .Num, key: "QPMin10P", path: "Rate Control", text: "Minimum QP P", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMinAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 1)) }) })
+    d.push(rip.enc.Param { id: "QPMin10B", kind: .Num, key: "QPMin10B", path: "Rate Control", text: "Minimum QP B", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 63.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.on("QPMinAdvanced") && (p.sel("Codec") != 2)) && (p.sel("OutputDepth") == 1)) }) })
+    d.push(rip.enc.Param { id: "QPMinAV1", kind: .Num, key: "QPMinAV1", path: "Rate Control", text: "Minimum QP", switch: "--qp-min", help_switch: "--qp-min", min: 0.0, max: 255.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (!p.on("QPMinAdvanced") && (p.sel("Codec") == 2)) }), import: .Some(import_qp_min_args) })
+    d.push(rip.enc.Param { id: "QPMinAV1I", kind: .Num, key: "QPMinAV1I", path: "Rate Control", text: "Minimum QP I", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 255.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.on("QPMinAdvanced") && (p.sel("Codec") == 2)) }), args: .Some({ (p: rip.enc.Params) -> str => get_qp_min_args(p) }), import: .Some(import_qp_min_args) })
+    d.push(rip.enc.Param { id: "QPMinAV1P", kind: .Num, key: "QPMinAV1P", path: "Rate Control", text: "Minimum QP P", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 255.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.on("QPMinAdvanced") && (p.sel("Codec") == 2)) }) })
+    d.push(rip.enc.Param { id: "QPMinAV1B", kind: .Num, key: "QPMinAV1B", path: "Rate Control", text: "Minimum QP B", help_switch: "--qp-min", def: -1.0, min: 0.0, max: 255.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.on("QPMinAdvanced") && (p.sel("Codec") == 2)) }) })
+    d.push(rip.enc.Param { id: "--b-deltaqp", kind: .Num, key: "--b-deltaqp", path: "Rate Control", text: "Non-ref Bframe QP Offset", switch: "--b-deltaqp", help_switch: "--b-deltaqp" })
+    d.push(rip.enc.Param { id: "--bref-deltaqp", kind: .Num, key: "--bref-deltaqp", path: "Rate Control", text: "Ref Bframe QP Offset", switch: "--bref-deltaqp", help_switch: "--bref-deltaqp" })
+    d.push(rip.enc.Param { id: "--pe", key: "--pe", path: "Pre...", text: "Pre-Encode assisted rate control", switch: "--pe", help_switch: "--pe" })
+    d.push(rip.enc.Param { id: "Pa", key: "--pa", path: "Pre...", text: "Pre-Analysis to enhance quality", switch: "--pa", help_switch: "--pa", visible: .Some({ (p: rip.enc.Params) -> bool => ((p.sel("Mode") > 0) && (p.sel("OutputDepth") == 0)) }), args: .Some({ (p: rip.enc.Params) -> str => get_pa_args(p) }), import: .Some(import_pa) })
+    d.push(rip.enc.Param { id: "PaSc", kind: .Opt, key: "      Sensitivity of scene change detection--pa", path: "Pre...", text: "Sensitivity of scene change detection", help_switch: "--pa", options: ["None", "Low", "Medium", "High"], init: 2.0, def: 2.0, visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaSs", kind: .Opt, key: "      Sensitivity of static scene detection--pa", path: "Pre...", text: "Sensitivity of static scene detection", help_switch: "--pa", options: ["None", "Low", "Medium", "High"], init: 3.0, def: 3.0, visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaActivityType", kind: .Opt, key: "      Block activity calcualtion mode--pa", path: "Pre...", text: "Block activity calcualtion mode", help_switch: "--pa", options: ["Y", "YUV"], visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaCaqStrength", kind: .Opt, key: "      Content Adaptive Quantization (CAQ) strength--pa", path: "Pre...", text: "Content Adaptive Quantization (CAQ) strength", help_switch: "--pa", options: ["Low", "Medium", "High"], init: 1.0, def: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaInitqpsc", kind: .Num, key: "      Initial qp after scene change--pa", path: "Pre...", text: "Initial qp after scene change", help_switch: "--pa", init: -1.0, def: -1.0, min: -1.0, max: 100.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaFskipMaxqp", kind: .Num, key: "      Threshold to insert skip frame on static scene--pa", path: "Pre...", text: "Threshold to insert skip frame on static scene", help_switch: "--pa", init: 35.0, def: 35.0, min: 0.0, max: 100.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaLookahead", kind: .Num, key: "      Lookahead buffer size--pa", path: "Pre...", text: "Lookahead buffer size", help_switch: "--pa", min: 0.0, max: 100.0, step: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaLtr", kind: .Opt, key: "      Enable automatic LTR frame management--pa", path: "Pre...", text: "Enable automatic LTR frame management", help_switch: "--pa", options: ["False", "True"], values: ["false", "true"], visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaPaq", kind: .Opt, key: "      Perceptual AQ mode--pa", path: "Pre...", text: "Perceptual AQ mode", help_switch: "--pa", options: ["None", "CAQ"], values: ["none", "caq"], visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaTaq", kind: .Opt, key: "      Temporal AQ mode--pa", path: "Pre...", text: "Temporal AQ mode", help_switch: "--pa", options: ["0", "1", "2"], int_value: true, visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "PaMotionQuality", kind: .Opt, key: "      High motion quality boost mode--pa", path: "Pre...", text: "High motion quality boost mode", help_switch: "--pa", options: ["None", "Auto"], values: ["none", "auto"], visible: .Some({ (p: rip.enc.Params) -> bool => p.visible("Pa") }) })
+    d.push(rip.enc.Param { id: "Tiles", kind: .Num, key: "--tiles", path: "Codec Specific", text: "Tiles", switch: "--tiles", help_switch: "--tiles", min: 0.0, max: 64.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Codec") == 2) }) })
+    d.push(rip.enc.Param { id: "TemporalLayers", kind: .Num, key: "--temporal-layers", path: "Codec Specific", text: "Temporal Layers", switch: "--temporal-layers", help_switch: "--temporal-layers", min: 0.0, max: 1000.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.sel("Codec") == 1) || (p.sel("Codec") == 2)) }) })
+    d.push(rip.enc.Param { id: "AqMode", kind: .Opt, key: "--aq-mode", path: "Codec Specific", text: "AQ Mode", switch: "--aq-mode", help_switch: "--aq-mode", options: ["None", "CAQ"], values: ["none", "caq"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Codec") == 2) }) })
+    d.push(rip.enc.Param { id: "CdefMode", kind: .Opt, key: "--cdef-mode", path: "Codec Specific", text: "CDEF Mode", switch: "--cdef-mode", help_switch: "--cdef-mode", options: ["Off", "On"], values: ["off", "on"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Codec") == 2) }) })
+    d.push(rip.enc.Param { id: "ScreenContentTools", key: "--screen-content-tools", path: "Codec Specific", text: "Screen Content Tools", switch: "--screen-content-tools", help_switch: "--screen-content-tools", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Codec") == 2) }), args: .Some({ (p: rip.enc.Params) -> str => get_screen_content_tools_args(p) }), import: .Some(import_screen_content_tools) })
+    d.push(rip.enc.Param { id: "ScreenContentToolsPaletteMode", key: "Palette Mode--screen-content-tools", path: "Codec Specific", text: "Palette Mode", help_switch: "--screen-content-tools", visible: .Some({ (p: rip.enc.Params) -> bool => (p.visible("ScreenContentTools") && p.on("ScreenContentTools")) }) })
+    d.push(rip.enc.Param { id: "ScreenContentToolsForceIntegerMv", key: "Force Integer MV--screen-content-tools", path: "Codec Specific", text: "Force Integer MV", help_switch: "--screen-content-tools", visible: .Some({ (p: rip.enc.Params) -> bool => (p.visible("ScreenContentTools") && p.on("ScreenContentTools")) }) })
+    d.push(rip.enc.Param { id: "CdfUpdate", key: "--cdf-update", path: "Codec Specific", text: "CDF Update", switch: "--cdf-update", help_switch: "--cdf-update", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Codec") == 2) }) })
+}
+
+fn defs_2(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "CdfFrameEndUpdate", key: "--cdf-frame-end-update", path: "Codec Specific", text: "CDF Frame End Update", switch: "--cdf-frame-end-update", help_switch: "--cdf-frame-end-update", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Codec") == 2) }) })
+    d.push(rip.enc.Param { id: "--vpp-subburn", kind: .Str, key: "--vpp-subburn", path: "VPP | Misc", text: "Subburn", switch: "--vpp-subburn", help_switch: "--vpp-subburn" })
+    d.push(rip.enc.Param { id: "--vpp-rotate", kind: .Opt, key: "--vpp-rotate", path: "VPP | Misc", text: "Rotate", switch: "--vpp-rotate", help_switch: "--vpp-rotate", options: ["Disabled", "90", "180", "270"] })
+    d.push(rip.enc.Param { id: "Tweak", key: "--vpp-tweak", path: "VPP | Misc 2", text: "Tweaking", switch: "--vpp-tweak", help_switch: "--vpp-tweak", args: .Some({ (p: rip.enc.Params) -> str => get_tweak_args(p) }), import: .Some(import_tweak) })
+    d.push(rip.enc.Param { id: "TweakBrightness", kind: .Num, key: "      Brightness--vpp-tweak", path: "VPP | Misc 2", text: "Brightness", help_switch: "--vpp-tweak", min: -1.0, max: 1.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "TweakContrast", kind: .Num, key: "      Contrast--vpp-tweak", path: "VPP | Misc 2", text: "Contrast", help_switch: "--vpp-tweak", init: 1.0, def: 1.0, min: -2.0, max: 2.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "TweakSaturation", kind: .Num, key: "      Saturation--vpp-tweak", path: "VPP | Misc 2", text: "Saturation", help_switch: "--vpp-tweak", init: 1.0, def: 1.0, min: 0.0, max: 3.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "TweakGamma", kind: .Num, key: "      Gamma--vpp-tweak", path: "VPP | Misc 2", text: "Gamma", help_switch: "--vpp-tweak", init: 1.0, def: 1.0, min: 0.1, max: 10.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "TweakHue", kind: .Num, key: "      Hue--vpp-tweak", path: "VPP | Misc 2", text: "Hue", help_switch: "--vpp-tweak", min: -180.0, max: 180.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "TweakSwapuv", kind: .Opt, key: "      Swapuv--vpp-tweak", path: "VPP | Misc 2", text: "Swapuv", help_switch: "--vpp-tweak", options: ["False", "True"], values: ["false", "true"] })
+    d.push(rip.enc.Param { id: "Pad", key: "--vpp-pad", path: "VPP | Misc 2", text: "Padding", switch: "--vpp-pad", help_switch: "--vpp-pad", args: .Some({ (p: rip.enc.Params) -> str => get_padding_args(p) }) })
+    d.push(rip.enc.Param { id: "PadLeft", kind: .Num, key: "      Left", path: "VPP | Misc 2", text: "Left" })
+    d.push(rip.enc.Param { id: "PadTop", kind: .Num, key: "      Top", path: "VPP | Misc 2", text: "Top" })
+    d.push(rip.enc.Param { id: "PadRight", kind: .Num, key: "      Right", path: "VPP | Misc 2", text: "Right" })
+    d.push(rip.enc.Param { id: "PadBottom", kind: .Num, key: "      Bottom", path: "VPP | Misc 2", text: "Bottom" })
+    d.push(rip.enc.Param { id: "Smooth", key: "--vpp-smooth", path: "VPP | Misc 2", text: "Smooth", switch: "--vpp-smooth", help_switch: "--vpp-smooth", args: .Some({ (p: rip.enc.Params) -> str => get_smooth_args(p) }), import: .Some(import_smooth) })
+    d.push(rip.enc.Param { id: "SmoothQuality", kind: .Num, key: "      Quality--vpp-smooth", path: "VPP | Misc 2", text: "Quality", help_switch: "--vpp-smooth", init: 3.0, def: 3.0, min: 1.0, max: 6.0 })
+    d.push(rip.enc.Param { id: "SmoothQP", kind: .Num, key: "      QP--vpp-smooth", path: "VPP | Misc 2", text: "QP", help_switch: "--vpp-smooth", min: 0.0, max: 100.0, step: 10.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "SmoothPrec", kind: .Opt, key: "      Precision--vpp-smooth", path: "VPP | Misc 2", text: "Precision", help_switch: "--vpp-smooth", options: ["Auto", "FP16", "FP32"] })
+    d.push(rip.enc.Param { id: "TransformFlipX", key: "--vpp-transform", path: "VPP | Misc 3", text: "Flip X", switch: "--vpp-transform", help_switch: "--vpp-transform", args: .Some({ (p: rip.enc.Params) -> str => get_transform(p) }), import: .Some(import_transform_flip_x) })
+    d.push(rip.enc.Param { id: "TransformFlipY", key: "Flip Y--vpp-transform", path: "VPP | Misc 3", text: "Flip Y", help_switch: "--vpp-transform" })
+    d.push(rip.enc.Param { id: "TransformTranspose", key: "Transpose--vpp-transform", path: "VPP | Misc 3", text: "Transpose", help_switch: "--vpp-transform" })
+    d.push(rip.enc.Param { id: "--vpp-decimate", kind: .Str, key: "--vpp-decimate", path: "VPP | Misc 3", text: "Decimate", switch: "--vpp-decimate", help_switch: "--vpp-decimate" })
+    d.push(rip.enc.Param { id: "--vpp-mpdecimate", kind: .Str, key: "--vpp-mpdecimate", path: "VPP | Misc 3", text: "MP Decimate", switch: "--vpp-mpdecimate", help_switch: "--vpp-mpdecimate" })
+    d.push(rip.enc.Param { id: "--vpp-rff", key: "--vpp-rff", path: "VPP | Misc 3", text: "RFF", switch: "--vpp-rff", help_switch: "--vpp-rff", init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "Colorspace", key: "--vpp-colorspace", path: "VPP | Colorspace", text: "Colorspace", switch: "--vpp-colorspace", help_switch: "--vpp-colorspace", args: .Some({ (p: rip.enc.Params) -> str => get_colorspace_args(p) }), import: .Some(import_colorspace) })
+    d.push(rip.enc.Param { id: "ColorspaceMatrixFrom", kind: .Opt, key: "      Matrix From--vpp-colorspace", path: "VPP | Colorspace", text: "Matrix From", help_switch: "--vpp-colorspace", options: ["Undefined", "auto", "bt709", "smpte170m", "bt470bg", "smpte240m", "YCgCo", "fcc", "GBR", "bt2020nc", "bt2020c"] })
+    d.push(rip.enc.Param { id: "ColorspaceMatrixTo", kind: .Opt, key: "            Matrix To--vpp-colorspace", path: "VPP | Colorspace", text: "Matrix To", help_switch: "--vpp-colorspace", options: ["auto", "bt709", "smpte170m", "bt470bg", "smpte240m", "YCgCo", "fcc", "GBR", "bt2020nc", "bt2020c"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceMatrixFrom") > 0) }) })
+    d.push(rip.enc.Param { id: "ColorspaceColorprimFrom", kind: .Opt, key: "      Colorprim From--vpp-colorspace", path: "VPP | Colorspace", text: "Colorprim From", help_switch: "--vpp-colorspace", options: ["Undefined", "auto", "bt709", "smpte170m", "bt470m", "bt470bg", "smpte240m", "film", "bt2020"] })
+    d.push(rip.enc.Param { id: "ColorspaceColorprimTo", kind: .Opt, key: "            Colorprim To--vpp-colorspace", path: "VPP | Colorspace", text: "Colorprim To", help_switch: "--vpp-colorspace", options: ["auto", "bt709", "smpte170m", "bt470m", "bt470bg", "smpte240m", "film", "bt2020"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceColorprimFrom") > 0) }) })
+    d.push(rip.enc.Param { id: "ColorspaceTransferFrom", kind: .Opt, key: "      Transfer From--vpp-colorspace", path: "VPP | Colorspace", text: "Transfer From", help_switch: "--vpp-colorspace", options: ["Undefined", "auto", "bt709", "smpte170m", "bt470m", "bt470bg", "smpte240m", "linear", "log100", "log316", "iec61966-2-4", "iec61966-2-1", "bt2020-10", "bt2020-12", "smpte2084", "arib-std-b67"] })
+    d.push(rip.enc.Param { id: "ColorspaceTransferTo", kind: .Opt, key: "            Transfer To--vpp-colorspace", path: "VPP | Colorspace", text: "Transfer To", help_switch: "--vpp-colorspace", options: ["auto", "bt709", "smpte170m", "bt470m", "bt470bg", "smpte240m", "linear", "log100", "log316", "iec61966-2-4", "iec61966-2-1", "bt2020-10", "bt2020-12", "smpte2084", "arib-std-b67"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceTransferFrom") > 0) }) })
+    d.push(rip.enc.Param { id: "ColorspaceRangeFrom", kind: .Opt, key: "      Range From--vpp-colorspace", path: "VPP | Colorspace", text: "Range From", help_switch: "--vpp-colorspace", options: ["Undefined", "auto", "limited", "full"] })
+    d.push(rip.enc.Param { id: "ColorspaceRangeTo", kind: .Opt, key: "            Range To--vpp-colorspace", path: "VPP | Colorspace", text: "Range To", help_switch: "--vpp-colorspace", options: ["auto", "limited", "full"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceRangeFrom") > 0) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdr", kind: .Opt, key: "HDR10 to SDR using this tonemapping:--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "HDR10 to SDR using this tonemapping:", help_switch: "--vpp-colorspace", options: ["none", "hable", "mobius", "reinhard", "bt2390"] })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrSourcepeak", kind: .Num, key: "      Source Peak--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "Source Peak", help_switch: "--vpp-colorspace", init: 1000.0, def: 1000.0, min: 0.0, max: 10000.0, step: 1.0, decimals: 1, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") > 0) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrLdrnits", kind: .Num, key: "      Target brightness--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "Target brightness", help_switch: "--vpp-colorspace", init: 100.0, def: 100.0, min: 0.0, max: 1000.0, step: 1.0, decimals: 1, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") > 0) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrDesatbase", kind: .Num, key: "      Offset for desaturation curve--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "Offset for desaturation curve", help_switch: "--vpp-colorspace", init: 0.18, def: 0.18, min: 0.0, max: 10.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") > 0) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrDesatstrength", kind: .Num, key: "      Strength of desaturation curve--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "Strength of desaturation curve", help_switch: "--vpp-colorspace", init: 0.75, def: 0.75, min: 0.0, max: 10.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") > 0) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrDesatexp", kind: .Num, key: "      Exponent of the desaturation curve--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "Exponent of the desaturation curve", help_switch: "--vpp-colorspace", init: 1.5, def: 1.5, min: 0.0, max: 100.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") > 0) }) })
+}
+
+fn defs_3(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrHableA", kind: .Num, key: "      a--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "a", help_switch: "--vpp-colorspace", init: 0.22, def: 0.22, min: 0.0, max: 1.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 1) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrHableB", kind: .Num, key: "      b--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "b", help_switch: "--vpp-colorspace", init: 0.3, def: 0.3, min: 0.0, max: 1.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 1) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrHableC", kind: .Num, key: "      c--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "c", help_switch: "--vpp-colorspace", init: 0.1, def: 0.1, min: 0.0, max: 1.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 1) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrHableD", kind: .Num, key: "      d--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "d", help_switch: "--vpp-colorspace", init: 0.2, def: 0.2, min: 0.0, max: 1.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 1) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrHableE", kind: .Num, key: "      e--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "e", help_switch: "--vpp-colorspace", init: 0.01, def: 0.01, min: 0.0, max: 1.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 1) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrHableF", kind: .Num, key: "      f--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "f", help_switch: "--vpp-colorspace", init: 0.3, def: 0.3, min: 0.0, max: 1.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 1) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrMobiusTransition", kind: .Num, key: "      Transition--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "Transition", help_switch: "--vpp-colorspace", init: 0.3, def: 0.3, min: 0.0, max: 10.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 2) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrMobiusPeak", kind: .Num, key: "MobiusPeak", path: "VPP | Colorspace | HDR2SDR", text: "Peak", help_switch: "--vpp-colorspace", init: 1.0, def: 1.0, min: 0.0, max: 100.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 2) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrReinhardContrast", kind: .Num, key: "      Contrast--vpp-colorspace", path: "VPP | Colorspace | HDR2SDR", text: "Contrast", help_switch: "--vpp-colorspace", init: 0.5, def: 0.5, min: 0.0, max: 1.0, step: 0.01, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 3) }) })
+    d.push(rip.enc.Param { id: "ColorspaceHdr2sdrReinhardPeak", kind: .Num, key: "ReinhardPeak", path: "VPP | Colorspace | HDR2SDR", text: "Peak", help_switch: "--vpp-colorspace", init: 1.0, def: 1.0, min: 0.0, max: 100.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ColorspaceHdr2sdr") == 3) }) })
+    d.push(rip.enc.Param { id: "Deband", key: "--vpp-deband", path: "VPP | Deband", text: "Deband", switch: "--vpp-deband", help_switch: "--vpp-deband", args: .Some({ (p: rip.enc.Params) -> str => get_deband_args(p) }), import: .Some(import_deband) })
+    d.push(rip.enc.Param { id: "DebandRange", kind: .Num, key: "     Range--vpp-deband", path: "VPP | Deband", text: "Range", help_switch: "--vpp-deband", init: 15.0, def: 15.0, min: 0.0, max: 127.0 })
+    d.push(rip.enc.Param { id: "DebandSample", kind: .Num, key: "     Sample--vpp-deband", path: "VPP | Deband", text: "Sample", help_switch: "--vpp-deband", init: 1.0, def: 1.0, min: 0.0, max: 2.0 })
+    d.push(rip.enc.Param { id: "DebandThre", kind: .Num, key: "     Threshold--vpp-deband", path: "VPP | Deband", text: "Threshold", help_switch: "--vpp-deband", init: 15.0, def: 15.0, min: 0.0, max: 31.0 })
+    d.push(rip.enc.Param { id: "DebandThreY", kind: .Num, key: "          Y--vpp-deband", path: "VPP | Deband", text: "Y", help_switch: "--vpp-deband", init: 15.0, def: 15.0, min: 0.0, max: 31.0 })
+    d.push(rip.enc.Param { id: "DebandThreCB", kind: .Num, key: "          CB--vpp-deband", path: "VPP | Deband", text: "CB", help_switch: "--vpp-deband", init: 15.0, def: 15.0, min: 0.0, max: 31.0 })
+    d.push(rip.enc.Param { id: "DebandThreCR", kind: .Num, key: "          CR--vpp-deband", path: "VPP | Deband", text: "CR", help_switch: "--vpp-deband", init: 15.0, def: 15.0, min: 0.0, max: 31.0 })
+    d.push(rip.enc.Param { id: "DebandDither", kind: .Num, key: "     Dither--vpp-deband", path: "VPP | Deband", text: "Dither", help_switch: "--vpp-deband", init: 15.0, def: 15.0, min: 0.0, max: 31.0 })
+    d.push(rip.enc.Param { id: "DebandDitherY", kind: .Num, key: "vpp-deband_dither_y", path: "VPP | Deband", text: "Y", help_switch: "--vpp-deband", init: 15.0, def: 15.0, min: 0.0, max: 31.0 })
+    d.push(rip.enc.Param { id: "DebandDitherC", kind: .Num, key: "          C--vpp-deband", path: "VPP | Deband", text: "C", help_switch: "--vpp-deband", init: 15.0, def: 15.0, min: 0.0, max: 31.0 })
+    d.push(rip.enc.Param { id: "DebandSeed", kind: .Num, key: "     Seed--vpp-deband", path: "VPP | Deband", text: "Seed", help_switch: "--vpp-deband", init: 1234.0, def: 1234.0 })
+    d.push(rip.enc.Param { id: "DebandBlurfirst", key: "Blurfirst--vpp-deband", path: "VPP | Deband", text: "Blurfirst", help_switch: "--vpp-deband" })
+    d.push(rip.enc.Param { id: "DebandRandEachFrame", key: "Rand Each Frame--vpp-deband", path: "VPP | Deband", text: "Rand Each Frame", help_switch: "--vpp-deband" })
+    d.push(rip.enc.Param { id: "Deinterlacer", kind: .Opt, key: "Deinterlacing Method", path: "VPP | Deinterlace", text: "Deinterlacing Method", options: ["None", "AFS (Activate Auto Field Shift)", "Nnedi", "Yadif"], args: .Some({ (p: rip.enc.Params) -> str => get_deinterlacer_args(p) }), switches: ["--vpp-afs", "--vpp-nnedi", "--vpp-yadif"], import: .Some(import_deinterlacer) })
+    d.push(rip.enc.Param { id: "Yadif", kind: .Opt, key: "Yadif Mode--vpp-yadif", path: "VPP | Deinterlace", text: "Yadif Mode", help_switch: "--vpp-yadif", options: ["Auto", "TFF", "BFF", "Bob", "Bob TFF", "Bob BFF"], values: ["", "tff", "bff", "bob", "bob_tff", "bob_bff"], always_on: true, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 3) }) })
+    d.push(rip.enc.Param { id: "NnediField", kind: .Opt, key: "Field--vpp-nnedi", path: "VPP | Deinterlace", text: "Field", help_switch: "--vpp-nnedi", options: ["auto", "top", "bottom"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 2) }) })
+    d.push(rip.enc.Param { id: "NnediNns", kind: .Opt, key: "NNS--vpp-nnedi", path: "VPP | Deinterlace", text: "NNS", help_switch: "--vpp-nnedi", options: ["16", "32", "64", "128", "256"], init: 1.0, def: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 2) }) })
+    d.push(rip.enc.Param { id: "NnediNsize", kind: .Opt, key: "N Size--vpp-nnedi", path: "VPP | Deinterlace", text: "N Size", help_switch: "--vpp-nnedi", options: ["8x6", "16x6", "32x6", "48x6", "8x4", "16x4", "32x4"], init: 6.0, def: 6.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 2) }) })
+    d.push(rip.enc.Param { id: "NnediQuality", kind: .Opt, key: "Quality--vpp-nnedi", path: "VPP | Deinterlace", text: "Quality", help_switch: "--vpp-nnedi", options: ["fast", "slow"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 2) }) })
+    d.push(rip.enc.Param { id: "NnediPrescreen", kind: .Opt, key: "Pre Screen--vpp-nnedi", path: "VPP | Deinterlace", text: "Pre Screen", help_switch: "--vpp-nnedi", options: ["none (no longer supported)", "original (no longer supported)", "new", "original_block", "new_block"], init: 4.0, def: 4.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 2) }) })
+    d.push(rip.enc.Param { id: "NnediErrortype", kind: .Opt, key: "Error Type--vpp-nnedi", path: "VPP | Deinterlace", text: "Error Type", help_switch: "--vpp-nnedi", options: ["abs", "square"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 2) }) })
+    d.push(rip.enc.Param { id: "NnediPrec", kind: .Opt, key: "Prec--vpp-nnedi", path: "VPP | Deinterlace", text: "Prec", help_switch: "--vpp-nnedi", options: ["auto", "fp16", "fp32"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 2) }) })
+    d.push(rip.enc.Param { id: "NnediWeightfile", kind: .Str, key: "Weight File--vpp-nnedi", path: "VPP | Deinterlace", text: "Weight File", help_switch: "--vpp-nnedi", browse: true, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 2) }) })
+    d.push(rip.enc.Param { id: "AfsINI", kind: .Str, key: "INI--vpp-afs", path: "VPP | Deinterlace 2", text: "INI", help_switch: "--vpp-afs", browse: true, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsPreset", kind: .Opt, key: "Preset--vpp-afs", path: "VPP | Deinterlace 2", text: "Preset", help_switch: "--vpp-afs", options: ["Default", "Triple", "Double", "Anime", "Cinema", "Min_afterimg", "24fps", "24fps_sd", "30fps"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsLeft", kind: .Num, key: "Left--vpp-afs", path: "VPP | Deinterlace 2", text: "Left", help_switch: "--vpp-afs", init: 32.0, def: 32.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsRight", kind: .Num, key: "Right--vpp-afs", path: "VPP | Deinterlace 2", text: "Right", help_switch: "--vpp-afs", init: 32.0, def: 32.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsTop", kind: .Num, key: "Top--vpp-afs", path: "VPP | Deinterlace 2", text: "Top", help_switch: "--vpp-afs", init: 16.0, def: 16.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsBottom", kind: .Num, key: "Bottom--vpp-afs", path: "VPP | Deinterlace 2", text: "Bottom", help_switch: "--vpp-afs", init: 16.0, def: 16.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsMethodSwitch", kind: .Num, key: "Method Switch--vpp-afs", path: "VPP | Deinterlace 2", text: "Method Switch", help_switch: "--vpp-afs", min: 0.0, max: 256.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+}
+
+fn defs_4(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "AfsCoeffShift", kind: .Num, key: "Coeff Shift--vpp-afs", path: "VPP | Deinterlace 2", text: "Coeff Shift", help_switch: "--vpp-afs", init: 192.0, def: 192.0, min: 0.0, max: 256.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsThreShift", kind: .Num, key: "Threshold Shift--vpp-afs", path: "VPP | Deinterlace 2", text: "Threshold Shift", help_switch: "--vpp-afs", init: 128.0, def: 128.0, min: 0.0, max: 1024.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsThreDeint", kind: .Num, key: "Threshold Deint--vpp-afs", path: "VPP | Deinterlace 2", text: "Threshold Deint", help_switch: "--vpp-afs", init: 48.0, def: 48.0, min: 0.0, max: 1024.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsThreMotionY", kind: .Num, key: "Threshold Motion Y--vpp-afs", path: "VPP | Deinterlace 2", text: "Threshold Motion Y", help_switch: "--vpp-afs", init: 112.0, def: 112.0, min: 0.0, max: 1024.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsThreMotionC", kind: .Num, key: "Threshold Motion C--vpp-afs", path: "VPP | Deinterlace 2", text: "Threshold Motion C", help_switch: "--vpp-afs", init: 224.0, def: 224.0, min: 0.0, max: 1024.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsLevel", kind: .Num, key: "Level--vpp-afs", path: "VPP | Deinterlace 2", text: "Level", help_switch: "--vpp-afs", init: 3.0, def: 3.0, min: 0.0, max: 4.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "Decomb", key: "--vpp-decomb", path: "VPP | Deinterlace 2", text: "Decomb", switch: "--vpp-decomb", help_switch: "--vpp-decomb", args: .Some({ (p: rip.enc.Params) -> str => get_decomb_args(p) }), import: .Some(import_decomb) })
+    d.push(rip.enc.Param { id: "DecombFull", kind: .Opt, key: "      Full--vpp-decomb", path: "VPP | Deinterlace 2", text: "Full", help_switch: "--vpp-decomb", options: ["Off", "On (Default)"], values: ["off", "on"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "DecombThreshold", kind: .Num, key: "      Threshold--vpp-decomb", path: "VPP | Deinterlace 2", text: "Threshold", help_switch: "--vpp-decomb", init: 20.0, def: 20.0, min: 0.0, max: 255.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "DecombDThreshold", kind: .Num, key: "      DThreshold--vpp-decomb", path: "VPP | Deinterlace 2", text: "DThreshold", help_switch: "--vpp-decomb", init: 7.0, def: 7.0, min: 0.0, max: 255.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "DecombBlend", kind: .Opt, key: "      Blend--vpp-decomb", path: "VPP | Deinterlace 2", text: "Blend", help_switch: "--vpp-decomb", options: ["Off (Default)", "On"], values: ["off", "on"] })
+    d.push(rip.enc.Param { id: "AfsShift", key: "Shift--vpp-afs", path: "VPP | Deinterlace 2 | AFS 2", text: "Shift", help_switch: "--vpp-afs", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsDrop", key: "Drop--vpp-afs", path: "VPP | Deinterlace 2 | AFS 2", text: "Drop", help_switch: "--vpp-afs", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsSmooth", key: "Smooth--vpp-afs", path: "VPP | Deinterlace 2 | AFS 2", text: "Smooth", help_switch: "--vpp-afs", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "Afs24fps", key: "24 FPS--vpp-afs", path: "VPP | Deinterlace 2 | AFS 2", text: "24 FPS", help_switch: "--vpp-afs", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsTune", key: "Tune--vpp-afs", path: "VPP | Deinterlace 2 | AFS 2", text: "Tune", help_switch: "--vpp-afs", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsRFF", key: "RFF--vpp-afs", path: "VPP | Deinterlace 2 | AFS 2", text: "RFF", help_switch: "--vpp-afs", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsTimecode", key: "Timecode--vpp-afs", path: "VPP | Deinterlace 2 | AFS 2", text: "Timecode", help_switch: "--vpp-afs", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "AfsLog", key: "Log--vpp-afs", path: "VPP | Deinterlace 2 | AFS 2", text: "Log", help_switch: "--vpp-afs", visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Deinterlacer") == 1) }) })
+    d.push(rip.enc.Param { id: "Knn", key: "--vpp-knn", path: "VPP | Denoise", text: "Denoise using K-nearest neighbor", switch: "--vpp-knn", help_switch: "--vpp-knn", args: .Some({ (p: rip.enc.Params) -> str => get_knn_args(p) }), import: .Some(import_knn) })
+    d.push(rip.enc.Param { id: "KnnRadius", kind: .Num, key: "      Radius", path: "VPP | Denoise", text: "Radius", init: 3.0, def: 3.0 })
+    d.push(rip.enc.Param { id: "KnnStrength", kind: .Num, key: "      Strength", path: "VPP | Denoise", text: "Strength", init: 0.08, def: 0.08, min: 0.0, max: 1.0, step: 0.02, decimals: 2 })
+    d.push(rip.enc.Param { id: "KnnLerp", kind: .Num, key: "      Lerp", path: "VPP | Denoise", text: "Lerp", init: 0.2, def: 0.2, min: 0.0, max: 2147483647.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "KnnThLerp", kind: .Num, key: "      TH Lerp", path: "VPP | Denoise", text: "TH Lerp", init: 0.8, def: 0.8, min: 0.0, max: 1.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "Pmd", key: "--vpp-pmd", path: "VPP | Denoise", text: "Denoise using PMD", switch: "--vpp-pmd", help_switch: "--vpp-pmd", args: .Some({ (p: rip.enc.Params) -> str => get_pmd_args(p) }), import: .Some(import_pmd) })
+    d.push(rip.enc.Param { id: "PmdApplyCount", kind: .Num, key: "      Apply Count", path: "VPP | Denoise", text: "Apply Count", init: 2.0, def: 2.0 })
+    d.push(rip.enc.Param { id: "PmdStrength", kind: .Num, key: "PmdStrength", path: "VPP | Denoise", text: "Strength", init: 100.0, def: 100.0, min: 0.0, max: 100.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "PmdThreshold", kind: .Num, key: "      Threshold", path: "VPP | Denoise", text: "Threshold", init: 100.0, def: 100.0, min: 0.0, max: 255.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "DenoiseDct", key: "--vpp-denoise-dct", path: "VPP | Denoise", text: "Denoise DCT", switch: "--vpp-denoise-dct", help_switch: "--vpp-denoise-dct", args: .Some({ (p: rip.enc.Params) -> str => get_denoise_dct_args(p) }), import: .Some(import_denoise_dct) })
+    d.push(rip.enc.Param { id: "DenoiseDctStep", kind: .Opt, key: "      Step--vpp-denoise-dct", path: "VPP | Denoise", text: "Step", help_switch: "--vpp-denoise-dct", options: ["1 (high quality, slow)", "2 (default)", "4", "8 (fast)"], values: ["1", "2", "4", "8"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "DenoiseDctSigma", kind: .Num, key: "      Sigma--vpp-denoise-dct", path: "VPP | Denoise", text: "Sigma", help_switch: "--vpp-denoise-dct", init: 4.0, def: 4.0, min: 0.0, max: 100.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "DenoiseDctBlockSize", kind: .Opt, key: "      Block Size--vpp-denoise-dct", path: "VPP | Denoise", text: "Block Size", help_switch: "--vpp-denoise-dct", options: ["8 (default)", "16 (slow)"], values: ["8", "16"] })
+    d.push(rip.enc.Param { id: "Fft3d", key: "--vpp-fft3d", path: "VPP | Denoise 2", text: "FFT3D", switch: "--vpp-fft3d", help_switch: "--vpp-fft3d", args: .Some({ (p: rip.enc.Params) -> str => get_fft3d_args(p) }), import: .Some(import_fft3d) })
+    d.push(rip.enc.Param { id: "Fft3dSigma", kind: .Num, key: "      Sigma--vpp-fft3d", path: "VPP | Denoise 2", text: "Sigma", help_switch: "--vpp-fft3d", init: 1.0, def: 1.0, min: 0.0, max: 100.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "Fft3dAmount", kind: .Num, key: "      Amount--vpp-fft3d", path: "VPP | Denoise 2", text: "Amount", help_switch: "--vpp-fft3d", init: 1.0, def: 1.0, min: 0.0, max: 1.0, step: 0.01, decimals: 2 })
+    d.push(rip.enc.Param { id: "Fft3dBlockSize", kind: .Opt, key: "      Block Size--vpp-fft3d", path: "VPP | Denoise 2", text: "Block Size", help_switch: "--vpp-fft3d", options: ["8", "16", "32 (default)", "64"], values: ["8", "16", "32", "64"], init: 2.0, def: 2.0 })
+    d.push(rip.enc.Param { id: "Fft3dOverlap", kind: .Num, key: "      Overlap--vpp-fft3d", path: "VPP | Denoise 2", text: "Overlap", help_switch: "--vpp-fft3d", init: 0.5, def: 0.5, min: 0.2, max: 0.8, step: 0.01, decimals: 2 })
+    d.push(rip.enc.Param { id: "Fft3dMethod", kind: .Opt, key: "      Method--vpp-fft3d", path: "VPP | Denoise 2", text: "Method", help_switch: "--vpp-fft3d", options: ["Wiener Method (default)", "Hard Thresholding"], values: ["0", "1"] })
+    d.push(rip.enc.Param { id: "Fft3dTemporal", kind: .Opt, key: "      Temporal--vpp-fft3d", path: "VPP | Denoise 2", text: "Temporal", help_switch: "--vpp-fft3d", options: ["Spatial Filtering Only", "Temporal Filtering (default)"], values: ["0", "1"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "Fft3dPrec", kind: .Opt, key: "      Prec--vpp-fft3d", path: "VPP | Denoise 2", text: "Prec", help_switch: "--vpp-fft3d", options: ["Use fp16 if possible (faster, default)", "Always use fp32"], values: ["auto", "fp32"] })
+}
+
+fn defs_5(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "Nlmeans", key: "--vpp-nlmeans", path: "VPP | Denoise 2", text: "Nlmeans", switch: "--vpp-nlmeans", help_switch: "--vpp-nlmeans", args: .Some({ (p: rip.enc.Params) -> str => get_nlmeans_args(p) }), import: .Some(import_nlmeans) })
+    d.push(rip.enc.Param { id: "NlmeansSigma", kind: .Num, key: "     Sigma--vpp-nlmeans", path: "VPP | Denoise 2", text: "Sigma", help_switch: "--vpp-nlmeans", init: 0.005, def: 0.005, min: 0.0, max: 10.0, step: 0.001, decimals: 3 })
+    d.push(rip.enc.Param { id: "NlmeansH", kind: .Num, key: "     H--vpp-nlmeans", path: "VPP | Denoise 2", text: "H", help_switch: "--vpp-nlmeans", init: 0.05, def: 0.05, min: 0.0, max: 10.0, step: 0.01, decimals: 2 })
+    d.push(rip.enc.Param { id: "NlmeansPatch", kind: .Num, key: "     Patch--vpp-nlmeans", path: "VPP | Denoise 2", text: "Patch", help_switch: "--vpp-nlmeans", init: 5.0, def: 5.0, min: 3.0, max: 200.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "NlmeansSearch", kind: .Num, key: "     Search--vpp-nlmeans", path: "VPP | Denoise 2", text: "Search", help_switch: "--vpp-nlmeans", init: 11.0, def: 11.0, min: 3.0, max: 200.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "NlmeansFp16", kind: .Opt, key: "     Fp16--vpp-nlmeans", path: "VPP | Denoise 2", text: "Fp16", help_switch: "--vpp-nlmeans", options: ["None: Do not use fp16 and use fp32. High precision but slow.", "Blockdiff: Use fp16 in block diff calculation. Balanced. (Default)", "All: Additionally use fp16 in weight calculation. Fast but low precision."], values: ["none", "blockdiff", "all"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboDeband", key: "--vpp-libplacebo-deband", path: "VPP | LibPlacebo | Deband", text: "LibPlacebo-Deband", switch: "--vpp-libplacebo-deband", help_switch: "--vpp-libplacebo-deband", args: .Some({ (p: rip.enc.Params) -> str => get_lib_placebo_deband_args(p) }), import: .Some(import_lib_placebo_deband) })
+    d.push(rip.enc.Param { id: "LibPlaceboDebandIterations", kind: .Num, key: "     Iterations--vpp-libplacebo-deband", path: "VPP | LibPlacebo | Deband", text: "Iterations", help_switch: "--vpp-libplacebo-deband", init: 1.0, def: 1.0, min: 0.0, max: 255.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboDebandThreshold", kind: .Num, key: "     Threshold--vpp-libplacebo-deband", path: "VPP | LibPlacebo | Deband", text: "Threshold", help_switch: "--vpp-libplacebo-deband", init: 4.0, def: 4.0, min: 0.0, max: 255.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboDebandRadius", kind: .Num, key: "     Radius--vpp-libplacebo-deband", path: "VPP | LibPlacebo | Deband", text: "Radius", help_switch: "--vpp-libplacebo-deband", init: 16.0, def: 16.0, min: 0.0, max: 255.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboDebandGrainY", kind: .Num, key: "     Grain Y--vpp-libplacebo-deband", path: "VPP | LibPlacebo | Deband", text: "Grain Y", help_switch: "--vpp-libplacebo-deband", init: 6.0, def: 6.0, min: 0.0, max: 255.0, step: 0.5, decimals: 1, changed: .Some(changed_lib_placebo_deband_grain_y) })
+    d.push(rip.enc.Param { id: "LibPlaceboDebandGrainC", kind: .Num, key: "     Grain C--vpp-libplacebo-deband", path: "VPP | LibPlacebo | Deband", text: "Grain C", help_switch: "--vpp-libplacebo-deband", init: 6.0, def: 6.0, min: 0.0, max: 255.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboDebandDither", kind: .Opt, key: "     Dither--vpp-libplacebo-deband", path: "VPP | LibPlacebo | Deband", text: "Dither", help_switch: "--vpp-libplacebo-deband", options: ["None", "Blue Noise (default)", "Ordered LUT", "Ordered Fixed", "White Noise"], values: ["none", "blue_noise", "ordered_lut", "ordered_fixed", "white_noise"], init: 1.0, def: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("OutputDepth") == 0) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboDebandLutSize", kind: .Opt, key: "     LUT Size--vpp-libplacebo-deband", path: "VPP | LibPlacebo | Deband", text: "LUT Size", help_switch: "--vpp-libplacebo-deband", options: ["2", "4", "8", "16", "32", "64 (default)", "128", "256"], values: ["2", "4", "8", "16", "32", "64", "128", "256"], init: 5.0, def: 5.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboShader", key: "--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "LibPlacebo-Shader", switch: "--vpp-libplacebo-shader", help_switch: "--vpp-libplacebo-shader", args: .Some({ (p: rip.enc.Params) -> str => get_lib_placebo_shader_args(p) }), import: .Some(import_lib_placebo_shader) })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderShader", kind: .Str, key: "     Shader--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Shader", help_switch: "--vpp-libplacebo-shader", init_text: "", def_text: "", browse: true })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderResWidth", kind: .Num, key: "     Resolution Width--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Resolution Width", help_switch: "--vpp-libplacebo-shader", min: 0.0, max: 7680.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderResHeight", kind: .Num, key: "     Resolution Height--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Resolution Height", help_switch: "--vpp-libplacebo-shader", min: 0.0, max: 4320.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderColorsystem", kind: .Opt, key: "     Colorsystem--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Colorsystem", help_switch: "--vpp-libplacebo-shader", options: ["Unknown (default)", "BT601", "BT709", "SMPTE240M", "BT2020NC", "BT2020C", "BT2100PQ", "BT2100HLG", "DolbyVision", "Ycgco", "RGB", "XYZ"], values: ["unknown", "bt601", "bt709", "smpte240m", "bt2020nc", "bt2020c", "bt2100pq", "bt2100hlg", "dolbyvision", "ycgco", "rgb", "xyz"] })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderTransfer", kind: .Opt, key: "     Transfer--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Transfer", help_switch: "--vpp-libplacebo-shader", options: ["Unknown (default)", "SRGB", "BT1886", "Linear", "Gamma18", "Gamma20", "Gamma22", "Gamma24", "Gamma26", "Gamma28", "ProPhoto", "ST428", "PQ", "HLG", "Vlog", "Slog1", "Slog2"], values: ["unknown", "srgb", "bt1886", "linear", "gamma18", "gamma20", "gamma22", "gamma24", "gamma26", "gamma28", "prophoto", "st428", "pq", "hlg", "vlog", "slog1", "slog2"] })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderResampler", kind: .Opt, key: "     Resampler--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Resampler", help_switch: "--vpp-libplacebo-shader", options: ["Spline16", "Spline36", "Spline64", "Nearest", "Bilinear", "Gaussian", "Sinc", "Lanczos", "Ginseng", "Ewa-Jinc", "Ewa-Lanczos (default)", "Ewa-Lanczossharp", "Ewa-Lanczos4sharpest", "Ewa-Ginseng", "Ewa-Hann", "Ewa-Hanning", "Bicubic", "Triangle", "Hermite", "Catmull-Rom", "Mitchell", "Mitchell-Clamp", "Robidoux", "Robidouxsharp", "Ewa-Robidoux", "Ewa-Robidouxsharp"], values: ["libplacebo-spline16", "libplacebo-spline36", "libplacebo-spline64", "libplacebo-nearest", "libplacebo-bilinear", "libplacebo-gaussian", "libplacebo-sinc", "libplacebo-lanczos", "libplacebo-ginseng", "libplacebo-ewa-jinc", "libplacebo-ewa-lanczos", "libplacebo-ewa-lanczossharp", "libplacebo-ewa-lanczos4sharpest", "libplacebo-ewa-ginseng", "libplacebo-ewa-hann", "libplacebo-ewa-hanning", "libplacebo-bicubic", "libplacebo-triangle", "libplacebo-hermite", "libplacebo-catmull-rom", "libplacebo-mitchell", "libplacebo-mitchell-clamp", "libplacebo-robidoux", "libplacebo-robidouxsharp", "libplacebo-ewa-robidoux", "libplacebo-ewa-robidouxsharp"], init: 10.0, def: 10.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderRadius", kind: .Opt, key: "     Radius Mode--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Radius Mode", help_switch: "--vpp-libplacebo-shader", options: ["Auto (default)", "Manual"], values: ["auto", "manual"] })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderRadiusValue", kind: .Num, key: "     Radius--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Radius", help_switch: "--vpp-libplacebo-shader", min: 0.0, max: 16.0, step: 0.1, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => !p.is_default("LibPlaceboShaderRadius") }) })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderClamp", kind: .Num, key: "     Clamp--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Clamp", help_switch: "--vpp-libplacebo-shader", min: 0.0, max: 1.0, step: 0.01, decimals: 2 })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderTaper", kind: .Num, key: "     Taper--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Taper", help_switch: "--vpp-libplacebo-shader", min: 0.0, max: 1.0, step: 0.01, decimals: 2 })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderBlur", kind: .Num, key: "     Blur--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Blur", help_switch: "--vpp-libplacebo-shader", min: 0.0, max: 100.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderAntiring", kind: .Num, key: "     Anti Ring--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Anti Ring", help_switch: "--vpp-libplacebo-shader", min: 0.0, max: 1.0, step: 0.01, decimals: 2 })
+    d.push(rip.enc.Param { id: "LibPlaceboShaderLinear", kind: .Opt, key: "     Linear--vpp-libplacebo-shader", path: "VPP | LibPlacebo | Shader", text: "Linear", help_switch: "--vpp-libplacebo-shader", options: ["Undefined (default)", "No", "Yes"], values: ["", "false", "true"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemapping", key: "--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "LibPlacebo-Tonemapping", switch: "--vpp-libplacebo-tonemapping", help_switch: "--vpp-libplacebo-tonemapping", args: .Some({ (p: rip.enc.Params) -> str => get_lib_placebo_tonemapping_args(p) }), changed: .Some(changed_lib_placebo_tonemapping), import: .Some(import_lib_placebo_tonemapping) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingSrcCsp", kind: .Opt, key: "     Source Colorspace--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Source Colorspace", help_switch: "--vpp-libplacebo-tonemapping", options: ["Auto (default)", "SDR", "HDR10", "HLG", "Dolby Vision", "RGB"], values: ["auto", "sdr", "hdr10", "hlg", "dovi", "rgb"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingDstCsp", kind: .Opt, key: "     Destination Colorspace--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Destination Colorspace", help_switch: "--vpp-libplacebo-tonemapping", options: ["Auto (default)", "SDR", "HDR10", "HLG", "Dolby Vision", "RGB"], values: ["auto", "sdr", "hdr10", "hlg", "dovi", "rgb"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingDstPlTransfer", kind: .Opt, key: "     Output Transfer Function--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Output Transfer Function", help_switch: "--vpp-libplacebo-tonemapping", options: ["Unknown (default)", "SRGB", "BT1886", "Linear", "Gamma18", "Gamma20", "Gamma22", "Gamma24", "Gamma26", "Gamma28", "ProPhoto", "ST428", "PQ", "HLG", "Vlog", "Slog1", "Slog2"], values: ["unknown", "srgb", "bt1886", "linear", "gamma18", "gamma20", "gamma22", "gamma24", "gamma26", "gamma28", "prophoto", "st428", "pq", "hlg", "vlog", "slog1", "slog2"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingDstPlColorprim", kind: .Opt, key: "     Output Color Primaries--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Output Color Primaries", help_switch: "--vpp-libplacebo-tonemapping", options: ["Unknown (default)", "BT601_525", "BT601_625", "BT709", "BT470m", "EBU_3213", "BT2020", "Apple", "Adobe", "ProPhoto", "Cie 1931", "Dci P3", "Display P3", "V Gamut", "S Gamut", "Film C", "Aces AP0", "Aces AP1"], values: ["unknown", "bt601_525", "bt601_625", "bt709", "bt470m", "ebu_3213", "bt2020", "apple", "adobe", "prophoto", "cie_1931", "dci_p3", "display_p3", "v_gamut", "s_gamut", "film_c", "aces_ap0", "aces_ap1"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingSrcMax", kind: .Num, key: "     Source Max Luminance--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Source Max Luminance", help_switch: "--vpp-libplacebo-tonemapping", min: 0.0, max: 8000.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingSrcMin", kind: .Num, key: "     Source Min Luminance--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Source Min Luminance", help_switch: "--vpp-libplacebo-tonemapping", min: 0.0, max: 8000.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingDstMax", kind: .Num, key: "     Destination Max Luminance--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Destination Max Luminance", help_switch: "--vpp-libplacebo-tonemapping", min: 0.0, max: 8000.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingDstMin", kind: .Num, key: "     Destination Min Luminance--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Destination Min Luminance", help_switch: "--vpp-libplacebo-tonemapping", min: 0.0, max: 8000.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingDynPeakDetect", kind: .Opt, key: "     Dynamic Peak Detection--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Dynamic Peak Detection", help_switch: "--vpp-libplacebo-tonemapping", options: ["No", "Yes (default)"], values: ["false", "true"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingSmoothPeriod", kind: .Num, key: "     Smooth Period--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Smooth Period", help_switch: "--vpp-libplacebo-tonemapping", init: 20.0, def: 20.0, min: 0.0, max: 10000.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingSceneThresholdLow", kind: .Num, key: "     Scene Threshold Low--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Scene Threshold Low", help_switch: "--vpp-libplacebo-tonemapping", init: 1.0, def: 1.0, min: 0.0, max: 100.0, step: 0.5, decimals: 1 })
+}
+
+fn defs_6(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingSceneThresholdHigh", kind: .Num, key: "     Scene Threshold High--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Scene Threshold High", help_switch: "--vpp-libplacebo-tonemapping", init: 3.0, def: 3.0, min: 0.0, max: 100.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingPercentile", kind: .Num, key: "     Percentile--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Percentile", help_switch: "--vpp-libplacebo-tonemapping", init: 99.995, def: 99.995, min: 0.0, max: 100.0, step: 0.001, decimals: 3 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingBlackCutoff", kind: .Num, key: "     Black Cutoff--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Black Cutoff", help_switch: "--vpp-libplacebo-tonemapping", init: 1.0, def: 1.0, min: 0.0, max: 100.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingGamutMapping", kind: .Opt, key: "     Gamut Mapping--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping", text: "Gamut Mapping", help_switch: "--vpp-libplacebo-tonemapping", options: ["Clip", "Perceptual (default)", "Soft Clip", "Relative", "Saturation", "Absolute", "Desaturate", "Darken", "Highlight", "Linear"], values: ["clip", "perceptual", "softclip", "relative", "saturation", "absolute", "desaturate", "darken", "highlight", "linear"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemapping2", key: "LibPlacebo-Tonemapping--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "LibPlacebo-Tonemapping", help_switch: "--vpp-libplacebo-tonemapping", changed: .Some(changed_lib_placebo_tonemapping2) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunction", kind: .Opt, key: "     Function--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Function", help_switch: "--vpp-libplacebo-tonemapping", options: ["Clip", "ST2094-40", "ST2094-10", "BT2390 (default)", "BT2446a", "Spline", "Reinhard", "Mobius", "Hable", "Gamma", "Linear", "Linear Light"], values: ["clip", "st2094-40", "st2094-10", "bt2390", "bt2446a", "spline", "reinhard", "mobius", "hable", "gamma", "linear", "linearlight"], init: 3.0, def: 3.0 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionKneeAdaption", kind: .Num, key: "     Knee Adaption Speed--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Knee Adaption Speed", help_switch: "--vpp-libplacebo-tonemapping", init: 0.4, def: 0.4, min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "st2094-40") || (p.value_text("LibPlaceboTonemappingFunction") == "st2094-10") || (p.value_text("LibPlaceboTonemappingFunction") == "spline")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionKneeMax", kind: .Num, key: "     Knee Max Point--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Knee Max Point", help_switch: "--vpp-libplacebo-tonemapping", init: 0.8, def: 0.8, min: 0.5, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "st2094-40") || (p.value_text("LibPlaceboTonemappingFunction") == "st2094-10") || (p.value_text("LibPlaceboTonemappingFunction") == "spline")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionKneeMin", kind: .Num, key: "     Knee Min Point--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Knee Min Point", help_switch: "--vpp-libplacebo-tonemapping", init: 0.1, def: 0.1, min: 0.0, max: 0.5, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "st2094-40") || (p.value_text("LibPlaceboTonemappingFunction") == "st2094-10") || (p.value_text("LibPlaceboTonemappingFunction") == "spline")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionKneeDefault", kind: .Num, key: "     Knee Default Point--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Knee Default Point", help_switch: "--vpp-libplacebo-tonemapping", init: 0.4, def: 0.4, min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "st2094-40") || (p.value_text("LibPlaceboTonemappingFunction") == "st2094-10") || (p.value_text("LibPlaceboTonemappingFunction") == "spline")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionKneeOffset", kind: .Num, key: "     Knee Offset--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Knee Offset", help_switch: "--vpp-libplacebo-tonemapping", init: 1.0, def: 1.0, min: 0.5, max: 2.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "bt2390")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionSlopeTuning", kind: .Num, key: "     Slope Tuning--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Slope Tuning", help_switch: "--vpp-libplacebo-tonemapping", init: 1.5, def: 1.5, min: 0.0, max: 10.0, step: 0.25, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "spline")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionSlopeOffset", kind: .Num, key: "     Slope Offset--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Slope Offset", help_switch: "--vpp-libplacebo-tonemapping", init: 0.2, def: 0.2, min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "spline")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionSplineContrast", kind: .Num, key: "     Spline Contrast--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Spline Contrast", help_switch: "--vpp-libplacebo-tonemapping", init: 0.5, def: 0.5, min: 0.0, max: 1.5, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "spline")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionReinhardContrast", kind: .Num, key: "     Reinhard Contrast--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Reinhard Contrast", help_switch: "--vpp-libplacebo-tonemapping", init: 0.5, def: 0.5, min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "reinhard")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionLinearKnee", kind: .Num, key: "     Linear Knee Point--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Linear Knee Point", help_switch: "--vpp-libplacebo-tonemapping", init: 0.3, def: 0.3, min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "mobius") || (p.value_text("LibPlaceboTonemappingFunction") == "gamma")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionExposure", kind: .Num, key: "     Exposure--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Exposure", help_switch: "--vpp-libplacebo-tonemapping", init: 1.0, def: 1.0, min: 0.0, max: 10.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("LibPlaceboTonemappingFunction") == "linear") || (p.value_text("LibPlaceboTonemappingFunction") == "linearlight")) }) })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionMetadata", kind: .Opt, key: "     Metadata--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Metadata", help_switch: "--vpp-libplacebo-tonemapping", options: ["Any (default)", "None", "HDR10", "HDR10+", "CIE Y"], values: ["any", "none", "hdr10", "hdr10plus", "cie_y"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionContrastRecovery", kind: .Num, key: "     Contrast Recovery--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Contrast Recovery", help_switch: "--vpp-libplacebo-tonemapping", init: 0.3, def: 0.3, min: 0.0, max: 1.0, step: 0.05, decimals: 2 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionContrastSmoothness", kind: .Num, key: "     Contrast Smoothness--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Contrast Smoothness", help_switch: "--vpp-libplacebo-tonemapping", init: 3.5, def: 3.5, min: 0.0, max: 100.0, step: 0.25, decimals: 2 })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionUseDolbyVision", kind: .Opt, key: "     Use Dolby Vision--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Use Dolby Vision", help_switch: "--vpp-libplacebo-tonemapping", options: ["Auto (default)", "No", "Yes"], values: ["auto", "false", "true"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionShowClipping", kind: .Opt, key: "     Show Clipping--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Show Clipping", help_switch: "--vpp-libplacebo-tonemapping", options: ["No (default)", "Yes"], values: ["false", "true"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionVisualizeLut", kind: .Opt, key: "     Visualize LUT--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "Visualize LUT", help_switch: "--vpp-libplacebo-tonemapping", options: ["No (default)", "Yes"], values: ["false", "true"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingFunctionLutType", kind: .Opt, key: "     LUT Type--vpp-libplacebo-tonemapping", path: "VPP | LibPlacebo | Tonemapping 2", text: "LUT Type", help_switch: "--vpp-libplacebo-tonemapping", options: ["Undefined (default)", "Native", "Normalized", "Conversion"], values: ["", "native", "normalized", "conversion"] })
+    d.push(rip.enc.Param { id: "LibPlaceboTonemappingLut", kind: .Str, key: "     LUT File Path--vpp-libplacebo-tonemapping-lut", path: "VPP | LibPlacebo | Tonemapping 2", text: "LUT File Path", help_switch: "--vpp-libplacebo-tonemapping-lut", browse: true })
+    d.push(rip.enc.Param { id: "Resize", key: "--vpp-resize", path: "VPP | Resize", text: "Resize", switch: "--vpp-resize", help_switch: "--vpp-resize", args: .Some({ (p: rip.enc.Params) -> str => get_resize_args(p) }), import: .Some(import_resize) })
+    d.push(rip.enc.Param { id: "ResizeAlgo", kind: .Opt, key: "      Algo--vpp-resize", path: "VPP | Resize", text: "Algo", help_switch: "--vpp-resize", options: ["Auto", "advanced - high quality scaling", "bilinear - linear interpolation", "bicubic - bicubic interpolation", "spline16 - 4x4 spline curve interpolation", "spline36 - 6x6 spline curve interpolation", "spline64 - 8x8 spline curve interpolation", "lanczos2 - 4x4 Lanczos resampling", "lanczos3 - 6x6 Lanczos resampling", "lanczos4 - 8x8 Lanczos resampling", "libplacebo - Libplacebo"], values: ["auto", "advanced", "bilinear", "bicubic", "spline16", "spline36", "spline64", "lanczos2", "lanczos3", "lanczos4", "libplacebo"] })
+    d.push(rip.enc.Param { id: "ResizeLibplaceboFilter", kind: .Opt, key: "      Libplacebo-Filter--vpp-resize", path: "VPP | Resize", text: "Libplacebo-Filter", help_switch: "--vpp-resize", options: ["spline16 - 4x4 spline curve interpolation", "spline36 - 6x6 spline curve interpolation", "spline64 - 8x8 spline curve interpolation", "nearest - nearest neighbor", "bilinear - linear interpolation", "gaussian - Gaussian filter", "sinc - Sinc filter", "lanczos - Lanczos resampling", "ginseng - Ginseng filter", "ewa-jinc - EWA Jinc resampling", "ewa-lanczos - EWA Lanczos resampling", "ewa-lanczossharp - EWA Lanczos sharp resampling", "ewa-lanczos4sharpest - EWA Lanczos 4 sharpest resampling", "ewa-ginseng - EWA Ginseng resampling", "ewa-hann - EWA Hann filter", "ewa-hanning - EWA Hanning filter", "bicubic - Bicubic interpolation", "triangle - Triangle filter", "hermite - Hermite filter", "catmull-rom - Catmull-Rom spline interpolation", "mitchell - Mitchell-Netravali filter", "mitchell-clamp - Mitchell-Netravali filter with clamping", "robidoux - Robidoux filter", "robidouxsharp - Robidoux sharp filter", "ewa-robidoux - EWA Robidoux filter", "ewa-robidouxsharp - EWA Robidoux sharp filter"], values: ["spline16", "spline36", "spline64", "nearest", "bilinear", "gaussian", "sinc", "lanczos", "ginseng", "ewa-jinc", "ewa-lanczos", "ewa-lanczossharp", "ewa-lanczos4sharpest", "ewa-ginseng", "ewa-hann", "ewa-hanning", "bicubic", "triangle", "hermite", "catmull-rom", "mitchell", "mitchell-clamp", "robidoux", "robidouxsharp", "ewa-robidoux", "ewa-robidouxsharp"], int_value: true, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 11) }) })
+    d.push(rip.enc.Param { id: "ResizeLibplaceboPlRadius", kind: .Num, key: "      Libplacebo Pl-Radius--vpp-resize", path: "VPP | Resize", text: "Libplacebo Pl-Radius", help_switch: "--vpp-resize", init: -0.1, def: -0.1, min: -0.1, max: 16.0, step: 0.1, decimals: 1, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 11) }) })
+    d.push(rip.enc.Param { id: "ResizeLibplaceboPlClamp", kind: .Num, key: "      Libplacebo Pl-Clamp--vpp-resize", path: "VPP | Resize", text: "Libplacebo Pl-Clamp", help_switch: "--vpp-resize", min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 11) }) })
+    d.push(rip.enc.Param { id: "ResizeLibplaceboPlTaper", kind: .Num, key: "      Libplacebo Pl-Taper--vpp-resize", path: "VPP | Resize", text: "Libplacebo Pl-Taper", help_switch: "--vpp-resize", min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 11) }) })
+    d.push(rip.enc.Param { id: "ResizeLibplaceboPlBlur", kind: .Num, key: "      Libplacebo Pl-Blur--vpp-resize", path: "VPP | Resize", text: "Libplacebo Pl-Blur", help_switch: "--vpp-resize", min: 0.0, max: 100.0, step: 1.0, decimals: 1, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 11) }) })
+    d.push(rip.enc.Param { id: "ResizeLibplaceboPlAntiring", kind: .Num, key: "      Libplacebo Pl-Antiring--vpp-resize", path: "VPP | Resize", text: "Libplacebo Pl-Antiring", help_switch: "--vpp-resize", min: 0.0, max: 1.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("ResizeAlgo") == 11) }) })
+    d.push(rip.enc.Param { id: "ResizeScalerSharpness", kind: .Num, key: "--vpp-scaler-sharpness", path: "VPP | Resize", text: "Scaler Sharpness", switch: "--vpp-scaler-sharpness", help_switch: "--vpp-scaler-sharpness", init: 0.5, def: 0.5, min: 0.0, max: 2.0, step: 0.1, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("ResizeAlgo") == "amf_fsr") }) })
+    d.push(rip.enc.Param { id: "Edgelevel", key: "Edgelevel filter to enhance edge", path: "VPP | Sharpness", text: "Edgelevel filter to enhance edge", help_switch: "--vpp-edgelevel", switches: ["--vpp-edgelevel"], args: .Some({ (p: rip.enc.Params) -> str => get_edge(p) }), import: .Some(import_edgelevel) })
+    d.push(rip.enc.Param { id: "EdgelevelStrength", kind: .Num, key: "     Strength--vpp-edgelevel", path: "VPP | Sharpness", text: "Strength", help_switch: "--vpp-edgelevel", min: 0.0, max: 31.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "EdgelevelThreshold", kind: .Num, key: "     Threshold--vpp-edgelevel", path: "VPP | Sharpness", text: "Threshold", help_switch: "--vpp-edgelevel", init: 20.0, def: 20.0, min: 0.0, max: 255.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "EdgelevelBlack", kind: .Num, key: "     Black--vpp-edgelevel", path: "VPP | Sharpness", text: "Black", help_switch: "--vpp-edgelevel", min: 0.0, max: 31.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "EdgelevelWhite", kind: .Num, key: "     White--vpp-edgelevel", path: "VPP | Sharpness", text: "White", help_switch: "--vpp-edgelevel", min: 0.0, max: 31.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "Unsharp", key: "Unsharp Filter", path: "VPP | Sharpness", text: "Unsharp Filter", help_switch: "--vpp-unsharp", switches: ["--vpp-unsharp"], args: .Some({ (p: rip.enc.Params) -> str => get_unsharp(p) }), import: .Some(import_unsharp) })
+}
+
+fn defs_7(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "UnsharpRadius", kind: .Num, key: "     Radius--vpp-unsharp", path: "VPP | Sharpness", text: "Radius", help_switch: "--vpp-unsharp", init: 3.0, def: 3.0, min: 1.0, max: 9.0 })
+    d.push(rip.enc.Param { id: "UnsharpWeight", kind: .Num, key: "     Weight--vpp-unsharp", path: "VPP | Sharpness", text: "Weight", help_switch: "--vpp-unsharp", init: 0.5, def: 0.5, min: 0.0, max: 10.0, step: 0.5, decimals: 1 })
+    d.push(rip.enc.Param { id: "UnsharpThreshold", kind: .Num, key: "     Threshold--vpp-unsharp", path: "VPP | Sharpness", text: "Threshold", help_switch: "--vpp-unsharp", init: 10.0, def: 10.0, min: 0.0, max: 255.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "Warpsharp", key: "Warpsharp filter", path: "VPP | Sharpness", text: "Warpsharp filter", help_switch: "--vpp-warpsharp", switches: ["--vpp-warpsharp"], args: .Some({ (p: rip.enc.Params) -> str => get_warpsharp_args(p) }), import: .Some(import_warpsharp) })
+    d.push(rip.enc.Param { id: "WarpsharpThreshold", kind: .Num, key: "     Threshold--vpp-warpsharp", path: "VPP | Sharpness", text: "Threshold", help_switch: "--vpp-warpsharp", init: 128.0, def: 128.0, min: 0.0, max: 255.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "WarpsharpBlur", kind: .Num, key: "     Blur--vpp-warpsharp", path: "VPP | Sharpness", text: "Blur", help_switch: "--vpp-warpsharp", init: 2.0, def: 2.0, min: 0.0, max: 30.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "WarpsharpType", kind: .Num, key: "     Type--vpp-warpsharp", path: "VPP | Sharpness", text: "Type", help_switch: "--vpp-warpsharp", min: 0.0, max: 1.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "WarpsharpDepth", kind: .Num, key: "     Depth--vpp-warpsharp", path: "VPP | Sharpness", text: "Depth", help_switch: "--vpp-warpsharp", init: 16.0, def: 16.0, min: -128.0, max: 128.0, step: 1.0, decimals: 1 })
+    d.push(rip.enc.Param { id: "WarpsharpChroma", kind: .Num, key: "     Chroma--vpp-warpsharp", path: "VPP | Sharpness", text: "Chroma", help_switch: "--vpp-warpsharp", min: 0.0, max: 1.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "DhdrInfo", kind: .Str, key: "--dhdr10-info", path: "VUI", text: "HDR10 Info File", help: "Path to the JSON file or 'copy' to copy from source", switch: "--dhdr10-info", help_switch: "--dhdr10-info", browse: true, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.sel("Codec") == 1) || (p.sel("Codec") == 2)) }) })
+    d.push(rip.enc.Param { id: "DolbyVisionProfileH265", kind: .Opt, key: "--dolby-vision-profile", path: "VUI", text: "Dolby Vision Profile", switch: "--dolby-vision-profile", help_switch: "--dolby-vision-profile", options: ["Undefined", "5", "8.1", "8.2", "8.4"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "hevc") }), changed: .Some(changed_dolby_vision_profile_h265) })
+    d.push(rip.enc.Param { id: "DolbyVisionProfileAV1", kind: .Opt, key: "DolbyVisionProfileAV1", path: "VUI", text: "Dolby Vision Profile", switch: "--dolby-vision-profile", help_switch: "--dolby-vision-profile", options: ["Undefined", "10.0", "10.1", "10.2", "10.4"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Codec") == "av1") }), changed: .Some(changed_dolby_vision_profile_av1) })
+    d.push(rip.enc.Param { id: "DolbyVisionRpu", kind: .Str, key: "--dolby-vision-rpu", path: "VUI", text: "Dolby Vision RPU", help: "Path to the RPU file or 'copy' to copy from source", switch: "--dolby-vision-rpu", help_switch: "--dolby-vision-rpu", browse: true, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("Codec") == "hevc") || (p.value_text("Codec") == "av1")) }) })
+    d.push(rip.enc.Param { id: "--master-display", kind: .Str, key: "--master-display", path: "VUI", text: "Master Display", switch: "--master-display", help_switch: "--master-display", visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("Codec") == "hevc") || (p.value_text("Codec") == "av1")) }) })
+    d.push(rip.enc.Param { id: "--videoformat", kind: .Opt, key: "--videoformat", path: "VUI", text: "Videoformat", switch: "--videoformat", help_switch: "--videoformat", options: ["Undefined", "NTSC", "Component", "PAL", "SECAM", "MAC"] })
+    d.push(rip.enc.Param { id: "ColorMatrix", kind: .Opt, key: "--colormatrix", path: "VUI", text: "Colormatrix", switch: "--colormatrix", help_switch: "--colormatrix", options: ["Undefined", "Auto", "BT 709", "SMPTE 170 M", "BT 470 BG", "SMPTE 240 M", "YCgCo", "FCC", "GBR", "BT 2020 NC", "BT 2020 C"] })
+    d.push(rip.enc.Param { id: "ColorPrim", kind: .Opt, key: "--colorprim", path: "VUI", text: "Colorprim", switch: "--colorprim", help_switch: "--colorprim", options: ["Undefined", "Auto", "BT 709", "SMPTE 170 M", "BT 470 M", "BT 470 BG", "SMPTE 240 M", "Film", "BT 2020"] })
+    d.push(rip.enc.Param { id: "Transfer", kind: .Opt, key: "--transfer", path: "VUI", text: "Transfer", switch: "--transfer", help_switch: "--transfer", options: ["Undefined", "Auto", "BT 709", "SMPTE 170 M", "BT 470 M", "BT 470 BG", "SMPTE 240 M", "Linear", "Log 100", "Log 316", "IEC 61966-2-4", "BT 1361 E", "IEC 61966-2-1", "BT 2020-10", "BT 2020-12", "SMPTE 2084", "SMPTE 428", "ARIB-STD-B67"] })
+    d.push(rip.enc.Param { id: "ColorRange", kind: .Opt, key: "--colorrange", path: "VUI", text: "Colorrange", switch: "--colorrange", help_switch: "--colorrange", options: ["Limited", "Full", "Auto"] })
+    d.push(rip.enc.Param { id: "AtcSei", kind: .Opt, key: "--atc-sei", path: "VUI", text: "ATC SEI", switch: "--atc-sei", help_switch: "--atc-sei", options: ["Undef", "Unknown", "Auto", "Auto_Res", "BT 709", "SMPTE 170 M", "BT 470 M", "BT 470 BG", "SMPTE 240 M", "Linear", "Log 100", "Log 316", "IEC 61966-2-4", "BT 1361 E", "IEC 61966-2-1", "BT 2020-10", "BT 2020-12", "SMPTE 2084", "SMPTE 428", "ARIB-STD-B67"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "MaxCLL", kind: .Num, key: "--max-cll", path: "VUI", text: "Maximum CLL", switch: "--max-cll", help_switch: "--max-cll", min: 0.0, max: 2147483647.0, step: 50.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("Codec") == "hevc") || (p.value_text("Codec") == "av1")) }), args: .Some({ (p: rip.enc.Params) -> str => (if ((p.num("MaxCLL") != 0.0) || (p.num("MaxFALL") != 0.0)) { "--max-cll \"${rip.enc.fmt(p.num("MaxCLL"))},${rip.enc.fmt(p.num("MaxFALL"))}\"" } else { "" }) }), import: .Some(import_max_cll) })
+    d.push(rip.enc.Param { id: "MaxFALL", kind: .Num, key: "Maximum FALL", path: "VUI", text: "Maximum FALL", help_switch: "--max-cll", switches: ["--max-cll"], min: 0.0, max: 2147483647.0, step: 50.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("Codec") == "hevc") || (p.value_text("Codec") == "av1")) }) })
+    d.push(rip.enc.Param { id: "--chromaloc", kind: .Num, key: "--chromaloc", path: "VUI", text: "Chromaloc", switch: "--chromaloc", help_switch: "--chromaloc", min: 0.0, max: 5.0 })
+    d.push(rip.enc.Param { id: "--sar", kind: .Str, key: "--sar", path: "VUI", text: "Sample Aspect Ratio", switch: "--sar", help_switch: "--sar", init_text: "auto", def_text: "auto", args: .Some({ (p: rip.enc.Params) -> str => p.ctx.sar.clone() }) })
+    d.push(rip.enc.Param { id: "--aud", key: "--aud", path: "VUI", text: "Insert Access Unit Delimiter NAL", switch: "--aud", help_switch: "--aud", visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("Codec") == "h264") || (p.value_text("Codec") == "hevc")) }) })
+    d.push(rip.enc.Param { id: "--repeat-headers", key: "--repeat-headers", path: "VUI", text: "Output VPS, SPS and PPS for every IDR frame", switch: "--repeat-headers", help_switch: "--repeat-headers", visible: .Some({ (p: rip.enc.Params) -> bool => ((p.value_text("Codec") == "h264") || (p.value_text("Codec") == "hevc")) }) })
+    d.push(rip.enc.Param { id: "--enforce-hrd", key: "--enforce-hrd", path: "VUI", text: "Enforce HRD compatibility", switch: "--enforce-hrd", help_switch: "--enforce-hrd" })
+    d.push(rip.enc.Param { id: "--ssim", key: "--ssim", path: "Statistic", text: "SSIM", switch: "--ssim", help_switch: "--ssim" })
+    d.push(rip.enc.Param { id: "--psnr", key: "--psnr", path: "Statistic", text: "PSNR", switch: "--psnr", help_switch: "--psnr" })
+    d.push(rip.enc.Param { id: "--input-option", kind: .Str, key: "--input-option", path: "Input/Output", text: "Input Option", switch: "--input-option", help_switch: "--input-option", visible: .Some({ (p: rip.enc.Params) -> bool => (p.value_text("Decoder") == "avhw" || p.value_text("Decoder") == "avsw") }) })
+    d.push(rip.enc.Param { id: "Decoder", kind: .Opt, key: "Decoder", path: "Input/Output", text: "Decoder", options: ["AviSynth/VapourSynth", "VCEEnc (Hardware)", "VCEEnc (Software)", "QSVEnc (Intel)", "ffmpeg (Intel)", "ffmpeg (DXVA2)"], values: ["avs", "avhw", "avsw", "qs", "ffqsv", "ffdxva"] })
+    d.push(rip.enc.Param { id: "Interlace", kind: .Opt, key: "--interlace", path: "Input/Output", text: "Interlace", switch: "--interlace", help_switch: "--interlace", options: ["Disabled", "Top Field First", "Bottom Field First", "Auto"], values: ["", "tff", "bff", "auto"] })
+    d.push(rip.enc.Param { id: "--input-analyze", kind: .Num, key: "--input-analyze", path: "Input/Output", text: "Input Analyze", switch: "--input-analyze", help_switch: "--input-analyze", init: 5.0, def: 5.0, min: 1.0, max: 600.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "--chapter", kind: .Str, key: "--chapter", path: "Misc", text: "Chapters", switch: "--chapter", help_switch: "--chapter", browse: true })
+    d.push(rip.enc.Param { id: "--log", kind: .Str, key: "--log", path: "Misc", text: "Log File", switch: "--log", help_switch: "--log", browse: true })
+    d.push(rip.enc.Param { id: "--timecode", kind: .Str, key: "--timecode", path: "Misc", text: "Timecode File", switch: "--timecode", help_switch: "--timecode", browse: true })
+    d.push(rip.enc.Param { id: "--log-level", kind: .Opt, key: "--log-level", path: "Misc", text: "Log Level", switch: "--log-level", help_switch: "--log-level", options: ["Info", "Debug", "Warn", "Error"] })
+    d.push(rip.enc.Param { id: "--motion-est", kind: .Opt, key: "--motion-est", path: "Misc", text: "Motion Estimation", switch: "--motion-est", help_switch: "--motion-est", options: ["Q-pel", "Full-pel", "Half-pel"] })
+    d.push(rip.enc.Param { id: "--chapter-copy", key: "--chapter-copy", path: "Misc", text: "Copy Chapters", switch: "--chapter-copy", help_switch: "--chapter-copy" })
+    d.push(rip.enc.Param { id: "--vbaq", key: "--vbaq", path: "Misc", text: "Adaptive quantization in frame", switch: "--vbaq", help_switch: "--vbaq" })
+}
+
+fn defs_8(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "--no-deblock", key: "--no-deblock", path: "Misc", text: "Disable deblock filter", switch: "--no-deblock", help_switch: "--no-deblock" })
+    d.push(rip.enc.Param { id: "--filler", key: "--filler", path: "Misc", text: "Use filler data", switch: "--filler", help_switch: "--filler" })
+    d.push(rip.enc.Param { id: "--thread-affinity", kind: .Str, key: "--thread-affinity", path: "Misc", text: "Thread Affinity", switch: "--thread-affinity", help_switch: "--thread-affinity" })
+    d.push(rip.enc.Param { id: "OverrideTargetFileName", key: "Override Target File Name", path: "Other", text: "Override Target File Name" })
+    d.push(rip.enc.Param { id: "TargetFileName", kind: .Str, key: "Target File Name", path: "Other", text: "Target File Name", init_text: "%source_name%_new", def_text: "%source_name%_new", quotes: .Never })
+    d.push(rip.enc.Param { id: "TargetFileNamePreview", kind: .Str, key: "Preview", path: "Other", text: "Preview", quotes: .Never })
+    d.push(rip.enc.Param { id: "line", kind: .Line, path: "Other" })
+    d.push(rip.enc.Param { id: "Custom", kind: .Str, key: "Custom", path: "Other", text: "Custom", always_on: true, quotes: .Never })
+}
+
+fn changed_dolby_vision_profile_av1(mut p: rip.enc.Params) {
+    let index: i64 = p.sel("DolbyVisionProfileAV1")
+    if (index == 1) {
+        p.choose_sel("ColorMatrix", 9)
+        p.choose_sel("ColorPrim", 8)
+        p.choose_sel("Transfer", 0)
+        p.choose_sel("ColorRange", 0)
+        p.choose_sel("AtcSei", p.i_sel("AtcSei"))
+    } else if (index == 2) {
+        p.choose_sel("ColorMatrix", 9)
+        p.choose_sel("ColorPrim", 8)
+        p.choose_sel("Transfer", 15)
+        p.choose_sel("ColorRange", 0)
+        p.choose_sel("AtcSei", p.i_sel("AtcSei"))
+    } else if (index == 3) {
+        p.choose_sel("ColorMatrix", 2)
+        p.choose_sel("ColorPrim", 2)
+        p.choose_sel("Transfer", 2)
+        p.choose_sel("ColorRange", 0)
+        p.choose_sel("AtcSei", p.i_sel("AtcSei"))
+    } else if (index == 4) {
+        p.choose_sel("ColorMatrix", 9)
+        p.choose_sel("ColorPrim", 8)
+        p.choose_sel("Transfer", 17)
+        p.choose_sel("ColorRange", 0)
+        p.choose_sel("AtcSei", 19)
+    } else {
+    }
+}
+
+fn changed_dolby_vision_profile_h265(mut p: rip.enc.Params) {
+    let index: i64 = p.sel("DolbyVisionProfileH265")
+    if (index == 1) {
+        p.choose_sel("ColorMatrix", 9)
+        p.choose_sel("ColorPrim", 8)
+        p.choose_sel("Transfer", 0)
+        p.choose_sel("ColorRange", 0)
+        p.choose_sel("AtcSei", p.i_sel("AtcSei"))
+    } else if (index == 2) {
+        p.choose_sel("ColorMatrix", 9)
+        p.choose_sel("ColorPrim", 8)
+        p.choose_sel("Transfer", 15)
+        p.choose_sel("ColorRange", 0)
+        p.choose_sel("AtcSei", p.i_sel("AtcSei"))
+    } else if (index == 3) {
+        p.choose_sel("ColorMatrix", 2)
+        p.choose_sel("ColorPrim", 2)
+        p.choose_sel("Transfer", 2)
+        p.choose_sel("ColorRange", 0)
+        p.choose_sel("AtcSei", p.i_sel("AtcSei"))
+    } else if (index == 4) {
+        p.choose_sel("ColorMatrix", 9)
+        p.choose_sel("ColorPrim", 8)
+        p.choose_sel("Transfer", 17)
+        p.choose_sel("ColorRange", 0)
+        p.choose_sel("AtcSei", 19)
+    } else {
+    }
+}
+
+fn changed_lib_placebo_deband_grain_y(mut p: rip.enc.Params) {
+    let value: f64 = p.num("LibPlaceboDebandGrainY")
+    p.setd_num("LibPlaceboDebandGrainC", value)
+    p.fire("LibPlaceboDebandGrainC")
+}
+
+fn changed_lib_placebo_tonemapping(mut p: rip.enc.Params) {
+    let x: bool = p.on("LibPlaceboTonemapping")
+    p.set_on("LibPlaceboTonemapping2", x)
+}
+
+fn changed_lib_placebo_tonemapping2(mut p: rip.enc.Params) {
+    let x: bool = p.on("LibPlaceboTonemapping2")
+    p.set_on("LibPlaceboTonemapping", x)
+}
+
+fn import_colorspace(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Colorspace", arg, [
+        ("matrix", "ColorspaceMatrixFrom"),
+        ("colorprim", "ColorspaceColorprimFrom"),
+        ("transfer", "ColorspaceTransferFrom"),
+        ("range", "ColorspaceRangeFrom"),
+        ("hdr2sdr", "ColorspaceHdr2sdr"),
+        ("source_peak", "ColorspaceHdr2sdrSourcepeak"),
+        ("ldr_nits", "ColorspaceHdr2sdrLdrnits"),
+        ("desat_base", "ColorspaceHdr2sdrDesatbase"),
+        ("desat_strength", "ColorspaceHdr2sdrDesatstrength"),
+        ("desat_exp", "ColorspaceHdr2sdrDesatexp"),
+        ("a", "ColorspaceHdr2sdrHableA"),
+        ("b", "ColorspaceHdr2sdrHableB"),
+        ("c", "ColorspaceHdr2sdrHableC"),
+        ("d", "ColorspaceHdr2sdrHableD"),
+        ("e", "ColorspaceHdr2sdrHableE"),
+        ("f", "ColorspaceHdr2sdrHableF"),
+        ("transition", "ColorspaceHdr2sdrMobiusTransition"),
+        ("peak", "ColorspaceHdr2sdrMobiusPeak"),
+        ("contrast", "ColorspaceHdr2sdrReinhardContrast"),
+    ])
+}
+
+fn import_deband(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Deband", arg, [
+        ("range", "DebandRange"),
+        ("sample", "DebandSample"),
+        ("thre", "DebandThre"),
+        ("thre_y", "DebandThreY"),
+        ("thre_cb", "DebandThreCB"),
+        ("thre_cr", "DebandThreCR"),
+        ("dither", "DebandDither"),
+        ("dither_y", "DebandDitherY"),
+        ("dither_c", "DebandDitherC"),
+        ("seed", "DebandSeed"),
+        ("blurfirst", "DebandBlurfirst"),
+        ("rand_each_frame", "DebandRandEachFrame"),
+    ])
+}
+
+fn import_decomb(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Decomb", arg, [
+        ("full", "DecombFull"),
+        ("threshold", "DecombThreshold"),
+        ("dthreshold", "DecombDThreshold"),
+        ("blend", "DecombBlend"),
+    ])
+}
+
+fn import_denoise_dct(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "DenoiseDct", arg, [
+        ("step", "DenoiseDctStep"),
+        ("sigma", "DenoiseDctSigma"),
+        ("block_size", "DenoiseDctBlockSize"),
+    ])
+}
+
+fn import_edgelevel(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Edgelevel", arg, [
+        ("strength", "EdgelevelStrength"),
+        ("threshold", "EdgelevelThreshold"),
+        ("black", "EdgelevelBlack"),
+        ("white", "EdgelevelWhite"),
+    ])
+}
+
+fn import_fft3d(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Fft3d", arg, [
+        ("sigma", "Fft3dSigma"),
+        ("amount", "Fft3dAmount"),
+        ("block_size", "Fft3dBlockSize"),
+        ("overlap", "Fft3dOverlap"),
+        ("method", "Fft3dMethod"),
+        ("temporal", "Fft3dTemporal"),
+        ("prec", "Fft3dPrec"),
+    ])
+}
+
+fn import_knn(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Knn", arg, [
+        ("radius", "KnnRadius"),
+        ("strength", "KnnStrength"),
+        ("lerp", "KnnLerp"),
+        ("th_lerp", "KnnThLerp"),
+    ])
+}
+
+fn import_lib_placebo_deband(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "LibPlaceboDeband", arg, [
+        ("iterations", "LibPlaceboDebandIterations"),
+        ("threshold", "LibPlaceboDebandThreshold"),
+        ("radius", "LibPlaceboDebandRadius"),
+        ("grain_y", "LibPlaceboDebandGrainY"),
+        ("grain_c", "LibPlaceboDebandGrainC"),
+        ("dither", "LibPlaceboDebandDither"),
+        ("lut_size", "LibPlaceboDebandLutSize"),
+    ])
+    // The chroma grain follows the luma grain unless it is given.
+    p.fire("LibPlaceboDebandGrainY")
+    if !arg.contains("grain_c=") { let v = p.num("LibPlaceboDebandGrainY"); p.set_num("LibPlaceboDebandGrainC", v) }
+}
+
+fn import_lib_placebo_shader(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_shader(mut p, "LibPlaceboShader", arg, [
+        ("shader", "LibPlaceboShaderShader"),
+        ("colorsystem", "LibPlaceboShaderColorsystem"),
+        ("transfer", "LibPlaceboShaderTransfer"),
+        ("resampler", "LibPlaceboShaderResampler"),
+        ("radius", "LibPlaceboShaderRadiusValue"),
+        ("clamp", "LibPlaceboShaderClamp"),
+        ("taper", "LibPlaceboShaderTaper"),
+        ("blur", "LibPlaceboShaderBlur"),
+        ("antiring", "LibPlaceboShaderAntiring"),
+        ("linear", "LibPlaceboShaderLinear"),
+    ])
+}
+
+fn import_lib_placebo_tonemapping(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "LibPlaceboTonemapping", arg, [
+        ("src_csp", "LibPlaceboTonemappingSrcCsp"),
+        ("dst_csp", "LibPlaceboTonemappingDstCsp"),
+        ("dst_pl_transfer", "LibPlaceboTonemappingDstPlTransfer"),
+        ("dst_pl_colorprim", "LibPlaceboTonemappingDstPlColorprim"),
+        ("src_max", "LibPlaceboTonemappingSrcMax"),
+        ("src_min", "LibPlaceboTonemappingSrcMin"),
+        ("dst_max", "LibPlaceboTonemappingDstMax"),
+        ("dst_min", "LibPlaceboTonemappingDstMin"),
+        ("dynamic_peak_detection", "LibPlaceboTonemappingDynPeakDetect"),
+        ("smooth_period", "LibPlaceboTonemappingSmoothPeriod"),
+        ("scene_threshold_low", "LibPlaceboTonemappingSceneThresholdLow"),
+        ("scene_threshold_high", "LibPlaceboTonemappingSceneThresholdHigh"),
+        ("percentile", "LibPlaceboTonemappingPercentile"),
+        ("black_cutoff", "LibPlaceboTonemappingBlackCutoff"),
+        ("gamut_mapping", "LibPlaceboTonemappingGamutMapping"),
+        ("tonemapping_function", "LibPlaceboTonemappingFunction"),
+        ("knee_adaptation", "LibPlaceboTonemappingFunctionKneeAdaption"),
+        ("knee_max", "LibPlaceboTonemappingFunctionKneeMax"),
+        ("knee_min", "LibPlaceboTonemappingFunctionKneeMin"),
+        ("knee_default", "LibPlaceboTonemappingFunctionKneeDefault"),
+        ("knee_offset", "LibPlaceboTonemappingFunctionKneeOffset"),
+        ("slope_tuning", "LibPlaceboTonemappingFunctionSlopeTuning"),
+        ("slope_offset", "LibPlaceboTonemappingFunctionSlopeOffset"),
+        ("spline_contrast", "LibPlaceboTonemappingFunctionSplineContrast"),
+        ("reinhard_contrast", "LibPlaceboTonemappingFunctionReinhardContrast"),
+        ("linear_knee", "LibPlaceboTonemappingFunctionLinearKnee"),
+        ("exposure", "LibPlaceboTonemappingFunctionExposure"),
+        ("metadata", "LibPlaceboTonemappingFunctionMetadata"),
+        ("contrast_recovery", "LibPlaceboTonemappingFunctionContrastRecovery"),
+        ("contrast_smoothness", "LibPlaceboTonemappingFunctionContrastSmoothness"),
+        ("use_dovi", "LibPlaceboTonemappingFunctionUseDolbyVision"),
+        ("show_clipping", "LibPlaceboTonemappingFunctionShowClipping"),
+        ("visualize_lut", "LibPlaceboTonemappingFunctionVisualizeLut"),
+        ("lut_type", "LibPlaceboTonemappingFunctionLutType"),
+    ])
+}
+
+fn import_max_cll(mut p: rip.enc.Params, param: str, arg: str) {
+    let a = arg.replace("\"", "").split(",")
+    if a.len() < 2 { return }
+    p.set_num("MaxCLL", rip.enc.to_int(a[0]).to_f64())
+    p.set_num("MaxFALL", rip.enc.to_int(a[1]).to_f64())
+}
+
+fn import_nlmeans(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Nlmeans", arg, [
+        ("sigma", "NlmeansSigma"),
+        ("h", "NlmeansH"),
+        ("patch", "NlmeansPatch"),
+        ("search", "NlmeansSearch"),
+        ("fp16", "NlmeansFp16"),
+    ])
+}
+
+fn import_pa(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Pa", arg, [
+        ("initqpsc", "PaInitqpsc"),
+        ("fskip-maxqp", "PaFskipMaxqp"),
+        ("lookahead", "PaLookahead"),
+        ("ltr", "PaLtr"),
+        ("paq", "PaPaq"),
+        ("taq", "PaTaq"),
+        ("motion-quality", "PaMotionQuality"),
+    ])
+}
+
+fn import_pmd(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Pmd", arg, [
+        ("apply_count", "PmdApplyCount"),
+        ("strength", "PmdStrength"),
+        ("threshold", "PmdThreshold"),
+    ])
+}
+
+fn import_qp_max_args(mut p: rip.enc.Params, param: str, arg: str) { rip.enc.import_qp(mut p, arg, "QPMaxAdvanced", ["QPMax10", "QPMax8", "QPMaxAV1"]) }
+
+fn import_qp_min_args(mut p: rip.enc.Params, param: str, arg: str) { rip.enc.import_qp(mut p, arg, "QPMinAdvanced", ["QPMin10", "QPMin8", "QPMinAV1"]) }
+
+fn import_resize(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Resize", arg, [
+        ("algo", "ResizeAlgo"),
+        ("pl-radius", "ResizeLibplaceboPlRadius"),
+        ("pl-clamp", "ResizeLibplaceboPlClamp"),
+        ("pl-taper", "ResizeLibplaceboPlTaper"),
+        ("pl-blur", "ResizeLibplaceboPlBlur"),
+        ("pl-antiring", "ResizeLibplaceboPlAntiring"),
+    ])
+    // The filter's name is part of `algo=libplacebo-spline16`.
+    for part in arg.split(",") { if part.starts_with("algo=libplacebo-") { let _ = rip.enc.set_spelled(mut p, "ResizeAlgo", "libplacebo"); let _ = rip.enc.set_spelled(mut p, "ResizeLibplaceboFilter", part[16..part.len()].clone()) } }
+}
+
+fn import_screen_content_tools(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "ScreenContentTools", arg, [
+        ("palette-mode", "ScreenContentToolsPaletteMode"),
+        ("force-integer-mv", "ScreenContentToolsForceIntegerMv"),
+    ])
+}
+
+fn import_smooth(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Smooth", arg, [
+        ("quality", "SmoothQuality"),
+        ("qp", "SmoothQP"),
+        ("prec", "SmoothPrec"),
+    ])
+}
+
+fn import_transform_flip_x(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "TransformFlipX", arg, [
+        ("flip_x", "TransformFlipX"),
+        ("flip_y", "TransformFlipY"),
+        ("transpose", "TransformTranspose"),
+    ])
+}
+
+fn import_tweak(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Tweak", arg, [
+        ("brightness", "TweakBrightness"),
+        ("contrast", "TweakContrast"),
+        ("saturation", "TweakSaturation"),
+        ("gamma", "TweakGamma"),
+        ("hue", "TweakHue"),
+        ("swapuv", "TweakSwapuv"),
+    ])
+}
+
+fn import_unsharp(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Unsharp", arg, [
+        ("radius", "UnsharpRadius"),
+        ("weight", "UnsharpWeight"),
+        ("threshold", "UnsharpThreshold"),
+    ])
+}
+
+fn import_warpsharp(mut p: rip.enc.Params, param: str, arg: str) {
+    rip.enc.import_list(mut p, "Warpsharp", arg, [
+        ("threshold", "WarpsharpThreshold"),
+        ("blur", "WarpsharpBlur"),
+        ("type", "WarpsharpType"),
+        ("depth", "WarpsharpDepth"),
+        ("chroma", "WarpsharpChroma"),
+    ])
+}
+
+fn get_colorspace_args(p: rip.enc.Params) -> str {
+    if p.on("Colorspace") {
+        let ret: str = ""
+        if (p.sel("ColorspaceMatrixFrom") != p.d_sel("ColorspaceMatrixFrom")) {
+            ret.push(",matrix=${p.value_text("ColorspaceMatrixFrom")}:${p.value_text("ColorspaceMatrixTo")}")
+        }
+        if (p.sel("ColorspaceColorprimFrom") != p.d_sel("ColorspaceColorprimFrom")) {
+            ret.push(",colorprim=${p.value_text("ColorspaceColorprimFrom")}:${p.value_text("ColorspaceColorprimTo")}")
+        }
+        if (p.sel("ColorspaceTransferFrom") != p.d_sel("ColorspaceTransferFrom")) {
+            ret.push(",transfer=${p.value_text("ColorspaceTransferFrom")}:${p.value_text("ColorspaceTransferTo")}")
+        }
+        if (p.sel("ColorspaceRangeFrom") != p.d_sel("ColorspaceRangeFrom")) {
+            ret.push(",range=${p.value_text("ColorspaceRangeFrom")}:${p.value_text("ColorspaceRangeTo")}")
+        }
+        if (p.sel("ColorspaceHdr2sdr") != p.d_sel("ColorspaceHdr2sdr")) {
+            ret.push(",hdr2sdr=${p.value_text("ColorspaceHdr2sdr")}")
+            if (p.num("ColorspaceHdr2sdrSourcepeak") != p.d_num("ColorspaceHdr2sdrSourcepeak")) {
+                ret.push(",source_peak=${rip.enc.fixed(p.num("ColorspaceHdr2sdrSourcepeak"), 1)}")
+            }
+            if (p.num("ColorspaceHdr2sdrLdrnits") != p.d_num("ColorspaceHdr2sdrLdrnits")) {
+                ret.push(",ldr_nits=${rip.enc.fixed(p.num("ColorspaceHdr2sdrLdrnits"), 1)}")
+            }
+            if (p.num("ColorspaceHdr2sdrDesatbase") != p.d_num("ColorspaceHdr2sdrDesatbase")) {
+                ret.push(",desat_base=${rip.enc.fixed(p.num("ColorspaceHdr2sdrDesatbase"), 2)}")
+            }
+            if (p.num("ColorspaceHdr2sdrDesatstrength") != p.d_num("ColorspaceHdr2sdrDesatstrength")) {
+                ret.push(",desat_strength=${rip.enc.fixed(p.num("ColorspaceHdr2sdrDesatstrength"), 2)}")
+            }
+            if (p.num("ColorspaceHdr2sdrDesatexp") != p.d_num("ColorspaceHdr2sdrDesatexp")) {
+                ret.push(",desat_exp=${rip.enc.fixed(p.num("ColorspaceHdr2sdrDesatexp"), 2)}")
+            }
+            if (p.sel("ColorspaceHdr2sdr") == 1) {
+                if (p.num("ColorspaceHdr2sdrHableA") != p.d_num("ColorspaceHdr2sdrHableA")) {
+                    ret.push(",a=${rip.enc.fixed(p.num("ColorspaceHdr2sdrHableA"), 2)}")
+                }
+                if (p.num("ColorspaceHdr2sdrHableB") != p.d_num("ColorspaceHdr2sdrHableB")) {
+                    ret.push(",b=${rip.enc.fixed(p.num("ColorspaceHdr2sdrHableB"), 2)}")
+                }
+                if (p.num("ColorspaceHdr2sdrHableC") != p.d_num("ColorspaceHdr2sdrHableC")) {
+                    ret.push(",c=${rip.enc.fixed(p.num("ColorspaceHdr2sdrHableC"), 2)}")
+                }
+                if (p.num("ColorspaceHdr2sdrHableD") != p.d_num("ColorspaceHdr2sdrHableD")) {
+                    ret.push(",d=${rip.enc.fixed(p.num("ColorspaceHdr2sdrHableD"), 2)}")
+                }
+                if (p.num("ColorspaceHdr2sdrHableE") != p.d_num("ColorspaceHdr2sdrHableE")) {
+                    ret.push(",e=${rip.enc.fixed(p.num("ColorspaceHdr2sdrHableE"), 2)}")
+                }
+                if (p.num("ColorspaceHdr2sdrHableF") != p.d_num("ColorspaceHdr2sdrHableF")) {
+                    ret.push(",f=${rip.enc.fixed(p.num("ColorspaceHdr2sdrHableF"), 2)}")
+                }
+            }
+            if (p.sel("ColorspaceHdr2sdr") == 2) {
+                if (p.num("ColorspaceHdr2sdrMobiusTransition") != p.d_num("ColorspaceHdr2sdrMobiusTransition")) {
+                    ret.push(",transition=${rip.enc.fixed(p.num("ColorspaceHdr2sdrMobiusTransition"), 2)}")
+                }
+                if (p.num("ColorspaceHdr2sdrMobiusPeak") != p.d_num("ColorspaceHdr2sdrMobiusPeak")) {
+                    ret.push(",peak=${rip.enc.fixed(p.num("ColorspaceHdr2sdrMobiusPeak"), 2)}")
+                }
+            }
+            if (p.sel("ColorspaceHdr2sdr") == 3) {
+                if (p.num("ColorspaceHdr2sdrReinhardContrast") != p.d_num("ColorspaceHdr2sdrReinhardContrast")) {
+                    ret.push(",contrast=${rip.enc.fixed(p.num("ColorspaceHdr2sdrReinhardContrast"), 2)}")
+                }
+                if (p.num("ColorspaceHdr2sdrReinhardPeak") != p.d_num("ColorspaceHdr2sdrReinhardPeak")) {
+                    ret.push(",peak=${rip.enc.fixed(p.num("ColorspaceHdr2sdrReinhardPeak"), 2)}")
+                }
+            }
+        }
+        if (ret != "") {
+            return "--vpp-colorspace ${rip.enc.trim_comma(ret)}"
+        }
+    }
+    ""
+}
+
+fn get_deband_args(p: rip.enc.Params) -> str {
+    if p.on("Deband") {
+        let ret: str = ""
+        if (p.num("DebandRange") != p.d_num("DebandRange")) {
+            ret.push(",range=${rip.enc.fmt(p.num("DebandRange"))}")
+        }
+        if (p.num("DebandSample") != p.d_num("DebandSample")) {
+            ret.push(",sample=${rip.enc.fmt(p.num("DebandSample"))}")
+        }
+        if (p.num("DebandThre") != p.d_num("DebandThre")) {
+            ret.push(",thre=${rip.enc.fmt(p.num("DebandThre"))}")
+        }
+        if (p.num("DebandThreY") != p.d_num("DebandThreY")) {
+            ret.push(",thre_y=${rip.enc.fmt(p.num("DebandThreY"))}")
+        }
+        if (p.num("DebandThreCB") != p.d_num("DebandThreCB")) {
+            ret.push(",thre_cb=${rip.enc.fmt(p.num("DebandThreCB"))}")
+        }
+        if (p.num("DebandThreCR") != p.d_num("DebandThreCR")) {
+            ret.push(",thre_cr=${rip.enc.fmt(p.num("DebandThreCR"))}")
+        }
+        if (p.num("DebandDither") != p.d_num("DebandDither")) {
+            ret.push(",dither=${rip.enc.fmt(p.num("DebandDither"))}")
+        }
+        if (p.num("DebandDitherY") != p.d_num("DebandDitherY")) {
+            ret.push(",dither_y=${rip.enc.fmt(p.num("DebandDitherY"))}")
+        }
+        if (p.num("DebandDitherC") != p.d_num("DebandDitherC")) {
+            ret.push(",dither_c=${rip.enc.fmt(p.num("DebandDitherC"))}")
+        }
+        if (p.num("DebandSeed") != p.d_num("DebandSeed")) {
+            ret.push(",seed=${rip.enc.fmt(p.num("DebandSeed"))}")
+        }
+        if p.on("DebandBlurfirst") {
+            ret.push(",blurfirst")
+        }
+        if p.on("DebandRandEachFrame") {
+            ret.push(",rand_each_frame")
+        }
+        return "--vpp-deband ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_decomb_args(p: rip.enc.Params) -> str {
+    if p.on("Decomb") {
+        let ret: str = ""
+        if (p.sel("DecombFull") != p.d_sel("DecombFull")) {
+            ret.push(",full=${if p.sel("DecombFull") == 1 { "on" } else { "off" }}")
+        }
+        if (p.num("DecombThreshold") != p.d_num("DecombThreshold")) {
+            ret.push(",threshold=${rip.enc.fmt(p.num("DecombThreshold"))}")
+        }
+        if (p.num("DecombDThreshold") != p.d_num("DecombDThreshold")) {
+            ret.push(",dthreshold=${rip.enc.fmt(p.num("DecombDThreshold"))}")
+        }
+        if (p.sel("DecombBlend") != p.d_sel("DecombBlend")) {
+            ret.push(",blend=${if p.sel("DecombBlend") == 1 { "on" } else { "off" }}")
+        }
+        return "--vpp-decomb ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_deinterlacer_args(p: rip.enc.Params) -> str {
+    let ret: str = ""
+    if (p.sel("Deinterlacer") == 1) {
+        if (p.sel("AfsPreset") != p.d_sel("AfsPreset")) {
+            ret.push(",preset=${p.value_text("AfsPreset")}")
+        }
+        if (p.str("AfsINI") != "") {
+            ret.push(",ini=${rip.enc.esc(p.str("AfsINI"))}")
+        }
+        if (p.num("AfsLeft") != p.d_num("AfsLeft")) {
+            ret.push(",left=${rip.enc.fmt(p.num("AfsLeft"))}")
+        }
+        if (p.num("AfsRight") != p.d_num("AfsRight")) {
+            ret.push(",right=${rip.enc.fmt(p.num("AfsRight"))}")
+        }
+        if (p.num("AfsTop") != p.d_num("AfsTop")) {
+            ret.push(",top=${rip.enc.fmt(p.num("AfsTop"))}")
+        }
+        if (p.num("AfsBottom") != p.d_num("AfsBottom")) {
+            ret.push(",bottom=${rip.enc.fmt(p.num("AfsBottom"))}")
+        }
+        if (p.num("AfsMethodSwitch") != p.d_num("AfsMethodSwitch")) {
+            ret.push(",method_switch=${rip.enc.fmt(p.num("AfsMethodSwitch"))}")
+        }
+        if (p.num("AfsCoeffShift") != p.d_num("AfsCoeffShift")) {
+            ret.push(",coeff_shift=${rip.enc.fmt(p.num("AfsCoeffShift"))}")
+        }
+        if (p.num("AfsThreShift") != p.d_num("AfsThreShift")) {
+            ret.push(",thre_shift=${rip.enc.fmt(p.num("AfsThreShift"))}")
+        }
+        if (p.num("AfsThreDeint") != p.d_num("AfsThreDeint")) {
+            ret.push(",thre_deint=${rip.enc.fmt(p.num("AfsThreDeint"))}")
+        }
+        if (p.num("AfsThreMotionY") != p.d_num("AfsThreMotionY")) {
+            ret.push(",thre_motion_y=${rip.enc.fmt(p.num("AfsThreMotionY"))}")
+        }
+        if (p.num("AfsThreMotionC") != p.d_num("AfsThreMotionC")) {
+            ret.push(",thre_motion_c=${rip.enc.fmt(p.num("AfsThreMotionC"))}")
+        }
+        if (p.num("AfsLevel") != p.d_num("AfsLevel")) {
+            ret.push(",level=${rip.enc.fmt(p.num("AfsLevel"))}")
+        }
+        if (p.on("AfsShift") != p.d_on("AfsShift")) {
+            ret.push(",shift=${(if p.on("AfsShift") { "on" } else { "off" })}")
+        }
+        if (p.on("AfsDrop") != p.d_on("AfsDrop")) {
+            ret.push(",drop=${(if p.on("AfsDrop") { "on" } else { "off" })}")
+        }
+        if (p.on("AfsSmooth") != p.d_on("AfsSmooth")) {
+            ret.push(",smooth=${(if p.on("AfsSmooth") { "on" } else { "off" })}")
+        }
+        if (p.on("Afs24fps") != p.d_on("Afs24fps")) {
+            ret.push(",24fps=${(if p.on("Afs24fps") { "on" } else { "off" })}")
+        }
+        if (p.on("AfsTune") != p.d_on("AfsTune")) {
+            ret.push(",tune=${(if p.on("AfsTune") { "on" } else { "off" })}")
+        }
+        if (p.on("AfsRFF") != p.d_on("AfsRFF")) {
+            ret.push(",rff=${(if p.on("AfsRFF") { "on" } else { "off" })}")
+        }
+        if (p.on("AfsTimecode") != p.d_on("AfsTimecode")) {
+            ret.push(",timecode=${(if p.on("AfsTimecode") { "on" } else { "off" })}")
+        }
+        if (p.on("AfsLog") != p.d_on("AfsLog")) {
+            ret.push(",log=${(if p.on("AfsLog") { "on" } else { "off" })}")
+        }
+        return "--vpp-afs ${rip.enc.trim_comma(ret)}".trim()
+    } else if (p.sel("Deinterlacer") == 2) {
+        if (p.sel("NnediField") != p.d_sel("NnediField")) {
+            ret.push(",field=${p.value_text("NnediField")}")
+        }
+        if (p.sel("NnediNns") != p.d_sel("NnediNns")) {
+            ret.push(",nns=${p.value_text("NnediNns")}")
+        }
+        if (p.sel("NnediNsize") != p.d_sel("NnediNsize")) {
+            ret.push(",nsize=${p.value_text("NnediNsize")}")
+        }
+        if (p.sel("NnediQuality") != p.d_sel("NnediQuality")) {
+            ret.push(",quality=${p.value_text("NnediQuality")}")
+        }
+        if p.sel("NnediPrescreen") >= 2 {
+            ret.push(",prescreen=${p.sel("NnediPrescreen")}")
+        }
+        if (p.sel("NnediErrortype") != p.d_sel("NnediErrortype")) {
+            ret.push(",errortype=${p.value_text("NnediErrortype")}")
+        }
+        if (p.sel("NnediPrec") != p.d_sel("NnediPrec")) {
+            ret.push(",prec=${p.value_text("NnediPrec")}")
+        }
+        if (p.str("NnediWeightfile") != "") {
+            ret.push(",weightfile=${rip.enc.esc(p.str("NnediWeightfile"))}")
+        }
+        return "--vpp-nnedi ${rip.enc.trim_comma(ret)}".trim()
+    } else if (p.sel("Deinterlacer") == 3) {
+        if (p.sel("Yadif") != p.d_sel("Yadif")) {
+            ret.push(",mode=${p.value_text("Yadif")}")
+        }
+        return "--vpp-yadif ${rip.enc.trim_comma(ret)}".trim()
+    } else {
+        return ret
+    }
+    ""
+}
+
+fn get_denoise_dct_args(p: rip.enc.Params) -> str {
+    if p.on("DenoiseDct") {
+        let ret: str = ""
+        if (p.sel("DenoiseDctStep") != p.d_sel("DenoiseDctStep")) {
+            ret.push(",step=${p.value_text("DenoiseDctStep")}")
+        }
+        if (p.num("DenoiseDctSigma") != p.d_num("DenoiseDctSigma")) {
+            ret.push(",sigma=${rip.enc.fmt(p.num("DenoiseDctSigma"))}")
+        }
+        if (p.sel("DenoiseDctBlockSize") != p.d_sel("DenoiseDctBlockSize")) {
+            ret.push(",block_size=${p.value_text("DenoiseDctBlockSize")}")
+        }
+        return "--vpp-denoise-dct ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_edge(p: rip.enc.Params) -> str {
+    if p.on("Edgelevel") {
+        let ret: str = ""
+        if (p.num("EdgelevelStrength") != p.d_num("EdgelevelStrength")) {
+            ret.push(",strength=${rip.enc.fmt(p.num("EdgelevelStrength"))}")
+        }
+        if (p.num("EdgelevelThreshold") != p.d_num("EdgelevelThreshold")) {
+            ret.push(",threshold=${rip.enc.fmt(p.num("EdgelevelThreshold"))}")
+        }
+        if (p.num("EdgelevelBlack") != p.d_num("EdgelevelBlack")) {
+            ret.push(",black=${rip.enc.fmt(p.num("EdgelevelBlack"))}")
+        }
+        if (p.num("EdgelevelWhite") != p.d_num("EdgelevelWhite")) {
+            ret.push(",white=${rip.enc.fmt(p.num("EdgelevelWhite"))}")
+        }
+        return "--vpp-edgelevel ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_fft3d_args(p: rip.enc.Params) -> str {
+    if p.on("Fft3d") {
+        let ret: str = ""
+        if (p.num("Fft3dSigma") != p.d_num("Fft3dSigma")) {
+            ret.push(",sigma=${rip.enc.fmt(p.num("Fft3dSigma"))}")
+        }
+        if (p.num("Fft3dAmount") != p.d_num("Fft3dAmount")) {
+            ret.push(",amount=${rip.enc.fmt(p.num("Fft3dAmount"))}")
+        }
+        if (p.sel("Fft3dBlockSize") != p.d_sel("Fft3dBlockSize")) {
+            ret.push(",block_size=${p.value_text("Fft3dBlockSize")}")
+        }
+        if (p.num("Fft3dOverlap") != p.d_num("Fft3dOverlap")) {
+            ret.push(",overlap=${rip.enc.fmt(p.num("Fft3dOverlap"))}")
+        }
+        if (p.sel("Fft3dMethod") != p.d_sel("Fft3dMethod")) {
+            ret.push(",method=${p.value_text("Fft3dMethod")}")
+        }
+        if (p.sel("Fft3dTemporal") != p.d_sel("Fft3dTemporal")) {
+            ret.push(",temporal=${p.value_text("Fft3dTemporal")}")
+        }
+        if (p.sel("Fft3dPrec") != p.d_sel("Fft3dPrec")) {
+            ret.push(",prec=${p.value_text("Fft3dPrec")}")
+        }
+        return "--vpp-fft3d ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_knn_args(p: rip.enc.Params) -> str {
+    if p.on("Knn") {
+        let ret: str = ""
+        if (p.num("KnnRadius") != p.d_num("KnnRadius")) {
+            ret.push(",radius=${rip.enc.fmt(p.num("KnnRadius"))}")
+        }
+        if (p.num("KnnStrength") != p.d_num("KnnStrength")) {
+            ret.push(",strength=${rip.enc.fmt(p.num("KnnStrength"))}")
+        }
+        if (p.num("KnnLerp") != p.d_num("KnnLerp")) {
+            ret.push(",lerp=${rip.enc.fmt(p.num("KnnLerp"))}")
+        }
+        if (p.num("KnnThLerp") != p.d_num("KnnThLerp")) {
+            ret.push(",th_lerp=${rip.enc.fmt(p.num("KnnThLerp"))}")
+        }
+        return "--vpp-knn ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_lib_placebo_deband_args(p: rip.enc.Params) -> str {
+    if p.on("LibPlaceboDeband") {
+        let ret: str = ""
+        if (p.num("LibPlaceboDebandIterations") != p.d_num("LibPlaceboDebandIterations")) {
+            ret.push(",iterations=${rip.enc.fmt(p.num("LibPlaceboDebandIterations"))}")
+        }
+        if (p.num("LibPlaceboDebandThreshold") != p.d_num("LibPlaceboDebandThreshold")) {
+            ret.push(",threshold=${rip.enc.fmt(p.num("LibPlaceboDebandThreshold"))}")
+        }
+        if (p.num("LibPlaceboDebandRadius") != p.d_num("LibPlaceboDebandRadius")) {
+            ret.push(",radius=${rip.enc.fmt(p.num("LibPlaceboDebandRadius"))}")
+        }
+        if (p.num("LibPlaceboDebandGrainY") != p.d_num("LibPlaceboDebandGrainY")) {
+            ret.push(",grain_y=${rip.enc.fmt(p.num("LibPlaceboDebandGrainY"))}")
+        }
+        if (p.num("LibPlaceboDebandGrainC") != p.d_num("LibPlaceboDebandGrainC")) {
+            ret.push(",grain_c=${rip.enc.fmt(p.num("LibPlaceboDebandGrainC"))}")
+        }
+        if (p.sel("LibPlaceboDebandDither") != p.d_sel("LibPlaceboDebandDither")) {
+            ret.push(",dither=${p.value_text("LibPlaceboDebandDither")}")
+        }
+        if (p.sel("LibPlaceboDebandLutSize") != p.d_sel("LibPlaceboDebandLutSize")) {
+            ret.push(",lut_size=${p.value_text("LibPlaceboDebandLutSize")}")
+        }
+        return "--vpp-libplacebo-deband ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_lib_placebo_shader_args(p: rip.enc.Params) -> str {
+    if p.on("LibPlaceboShader") {
+        let sb: str = ""
+        if !(p.str("LibPlaceboShaderShader").trim().is_empty()) {
+            sb.push(",shader=${p.str("LibPlaceboShaderShader")}")
+        }
+        if !p.is_default("LibPlaceboShaderColorsystem") {
+            sb.push(",colorsystem=${p.value_text("LibPlaceboShaderColorsystem")}")
+        }
+        if !p.is_default("LibPlaceboShaderTransfer") {
+            sb.push(",transfer=${p.value_text("LibPlaceboShaderTransfer")}")
+        }
+        if !p.is_default("LibPlaceboShaderResampler") {
+            sb.push(",resampler=${p.value_text("LibPlaceboShaderResampler")}")
+        }
+        if !p.is_default("LibPlaceboShaderRadius") {
+            sb.push(",radius=${rip.enc.fmt(p.num("LibPlaceboShaderRadiusValue"))}")
+        }
+        if !p.is_default("LibPlaceboShaderClamp") {
+            sb.push(",clamp=${rip.enc.fmt(p.num("LibPlaceboShaderClamp"))}")
+        }
+        if !p.is_default("LibPlaceboShaderTaper") {
+            sb.push(",taper=${rip.enc.fmt(p.num("LibPlaceboShaderTaper"))}")
+        }
+        if !p.is_default("LibPlaceboShaderBlur") {
+            sb.push(",blur=${rip.enc.fmt(p.num("LibPlaceboShaderBlur"))}")
+        }
+        if !p.is_default("LibPlaceboShaderAntiring") {
+            sb.push(",antiring=${rip.enc.fmt(p.num("LibPlaceboShaderAntiring"))}")
+        }
+        if !p.is_default("LibPlaceboShaderLinear") {
+            sb.push(",linear=${p.value_text("LibPlaceboShaderLinear")}")
+        }
+        if p.str("LibPlaceboShaderShader").trim().is_empty() { return "" }
+        return "${p.sw("LibPlaceboShader")} ${rip.enc.trim_comma(sb)}"
+    }
+    ""
+}
+
+fn get_lib_placebo_tonemapping_args(p: rip.enc.Params) -> str {
+    if p.on("LibPlaceboTonemapping") {
+        let sb: str = ""
+        if !p.is_default("LibPlaceboTonemappingSrcCsp") {
+            sb.push(",src_csp=${p.value_text("LibPlaceboTonemappingSrcCsp")}")
+        }
+        if !p.is_default("LibPlaceboTonemappingDstCsp") {
+            sb.push(",dst_csp=${p.value_text("LibPlaceboTonemappingDstCsp")}")
+        }
+        if !(p.is_default("LibPlaceboTonemappingDstPlTransfer") || p.is_default("LibPlaceboTonemappingDstPlColorprim")) {
+            sb.push(",dst_pl_transfer=${p.value_text("LibPlaceboTonemappingDstPlTransfer")},dst_pl_colorprim=${p.value_text("LibPlaceboTonemappingDstPlColorprim")}")
+        }
+        if !p.is_default("LibPlaceboTonemappingSrcMax") {
+            sb.push(",src_max=${rip.enc.fmt(p.num("LibPlaceboTonemappingSrcMax"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingSrcMin") {
+            sb.push(",src_min=${rip.enc.fmt(p.num("LibPlaceboTonemappingSrcMin"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingDstMax") {
+            sb.push(",dst_max=${rip.enc.fmt(p.num("LibPlaceboTonemappingDstMax"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingDstMin") {
+            sb.push(",dst_min=${rip.enc.fmt(p.num("LibPlaceboTonemappingDstMin"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingDynPeakDetect") {
+            sb.push(",dynamic_peak_detection=${if p.sel("LibPlaceboTonemappingDynPeakDetect") == 1 { "true" } else { "false" }}")
+        }
+        if !p.is_default("LibPlaceboTonemappingSmoothPeriod") {
+            sb.push(",smooth_period=${rip.enc.fmt(p.num("LibPlaceboTonemappingSmoothPeriod"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingSceneThresholdLow") {
+            sb.push(",scene_threshold_low=${rip.enc.fmt(p.num("LibPlaceboTonemappingSceneThresholdLow"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingSceneThresholdHigh") {
+            sb.push(",scene_threshold_high=${rip.enc.fmt(p.num("LibPlaceboTonemappingSceneThresholdHigh"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingPercentile") {
+            sb.push(",percentile=${rip.enc.fmt(p.num("LibPlaceboTonemappingPercentile"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingBlackCutoff") {
+            sb.push(",black_cutoff=${rip.enc.fmt(p.num("LibPlaceboTonemappingBlackCutoff"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingGamutMapping") {
+            sb.push(",gamut_mapping=${p.value_text("LibPlaceboTonemappingGamutMapping")}")
+        }
+        if !p.is_default("LibPlaceboTonemappingFunction") {
+            sb.push(",tonemapping_function=${p.value_text("LibPlaceboTonemappingFunction")}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionKneeAdaption") && p.visible("LibPlaceboTonemappingFunctionKneeAdaption")) {
+            sb.push(",knee_adaptation=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionKneeAdaption"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionKneeMax") && p.visible("LibPlaceboTonemappingFunctionKneeMax")) {
+            sb.push(",knee_max=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionKneeMax"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionKneeMin") && p.visible("LibPlaceboTonemappingFunctionKneeMin")) {
+            sb.push(",knee_min=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionKneeMin"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionKneeDefault") && p.visible("LibPlaceboTonemappingFunctionKneeDefault")) {
+            sb.push(",knee_default=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionKneeDefault"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionKneeOffset") && p.visible("LibPlaceboTonemappingFunctionKneeOffset")) {
+            sb.push(",knee_offset=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionKneeOffset"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionSlopeTuning") && p.visible("LibPlaceboTonemappingFunctionSlopeTuning")) {
+            sb.push(",slope_tuning=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionSlopeTuning"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionSlopeOffset") && p.visible("LibPlaceboTonemappingFunctionSlopeOffset")) {
+            sb.push(",slope_offset=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionSlopeOffset"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionSplineContrast") && p.visible("LibPlaceboTonemappingFunctionSplineContrast")) {
+            sb.push(",spline_contrast=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionSplineContrast"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionReinhardContrast") && p.visible("LibPlaceboTonemappingFunctionReinhardContrast")) {
+            sb.push(",reinhard_contrast=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionReinhardContrast"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionLinearKnee") && p.visible("LibPlaceboTonemappingFunctionLinearKnee")) {
+            sb.push(",linear_knee=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionLinearKnee"))}")
+        }
+        if (!p.is_default("LibPlaceboTonemappingFunctionExposure") && p.visible("LibPlaceboTonemappingFunctionExposure")) {
+            sb.push(",exposure=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionExposure"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingFunctionMetadata") {
+            sb.push(",metadata=${p.value_text("LibPlaceboTonemappingFunctionMetadata")}")
+        }
+        if !p.is_default("LibPlaceboTonemappingFunctionContrastRecovery") {
+            sb.push(",contrast_recovery=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionContrastRecovery"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingFunctionContrastSmoothness") {
+            sb.push(",contrast_smoothness=${rip.enc.fmt(p.num("LibPlaceboTonemappingFunctionContrastSmoothness"))}")
+        }
+        if !p.is_default("LibPlaceboTonemappingFunctionUseDolbyVision") {
+            sb.push(",use_dovi=${p.value_text("LibPlaceboTonemappingFunctionUseDolbyVision")}")
+        }
+        if !p.is_default("LibPlaceboTonemappingFunctionShowClipping") {
+            sb.push(",show_clipping=${p.value_text("LibPlaceboTonemappingFunctionShowClipping")}")
+        }
+        if !p.is_default("LibPlaceboTonemappingFunctionVisualizeLut") {
+            sb.push(",visualize_lut=${p.value_text("LibPlaceboTonemappingFunctionVisualizeLut")}")
+        }
+        if !(p.is_default("LibPlaceboTonemappingFunctionLutType") || p.str("LibPlaceboTonemappingLut").trim().is_empty()) {
+            sb.push(",lut_type=${p.value_text("LibPlaceboTonemappingFunctionLutType")}")
+        }
+        if !(p.str("LibPlaceboTonemappingLut").trim().is_empty()) {
+            sb.push(" ${p.help_sw("LibPlaceboTonemappingLut")} ${rip.enc.esc(p.str("LibPlaceboTonemappingLut"))}")
+        }
+        return "${p.sw("LibPlaceboTonemapping")} ${rip.enc.trim_comma(sb)}"
+    }
+    ""
+}
+
+fn get_nlmeans_args(p: rip.enc.Params) -> str {
+    if p.on("Nlmeans") {
+        let ret: str = ""
+        if (p.num("NlmeansSigma") != p.d_num("NlmeansSigma")) {
+            ret.push(",sigma=${rip.enc.fmt(p.num("NlmeansSigma"))}")
+        }
+        if (p.num("NlmeansH") != p.d_num("NlmeansH")) {
+            ret.push(",h=${rip.enc.fmt(p.num("NlmeansH"))}")
+        }
+        if (p.num("NlmeansPatch") != p.d_num("NlmeansPatch")) {
+            ret.push(",patch=${rip.enc.fmt(p.num("NlmeansPatch"))}")
+        }
+        if (p.num("NlmeansSearch") != p.d_num("NlmeansSearch")) {
+            ret.push(",search=${rip.enc.fmt(p.num("NlmeansSearch"))}")
+        }
+        if (p.sel("NlmeansFp16") != p.d_sel("NlmeansFp16")) {
+            ret.push(",fp16=${p.value_text("NlmeansFp16")}")
+        }
+        return "--vpp-nlmeans ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_pa_args(p: rip.enc.Params) -> str {
+    if p.on("Pa") {
+        let ret: str = ""
+        if (p.sel("PaSc") != p.d_sel("PaSc")) {
+            ret.push(",sc=${p.option_text("PaSc")}")
+        }
+        if (p.sel("PaSs") != p.d_sel("PaSs")) {
+            ret.push(",ss=${p.option_text("PaSs")}")
+        }
+        if (p.sel("PaActivityType") != p.d_sel("PaActivityType")) {
+            ret.push(",activity-type=${p.option_text("PaActivityType")}")
+        }
+        if (p.sel("PaCaqStrength") != p.d_sel("PaCaqStrength")) {
+            ret.push(",caq-strength=${p.option_text("PaCaqStrength")}")
+        }
+        if (p.num("PaInitqpsc") != p.d_num("PaInitqpsc")) {
+            ret.push(",initqpsc=${rip.enc.fmt(p.num("PaInitqpsc"))}")
+        }
+        if (p.num("PaFskipMaxqp") != p.d_num("PaFskipMaxqp")) {
+            ret.push(",fskip-maxqp=${rip.enc.fmt(p.num("PaFskipMaxqp"))}")
+        }
+        if (p.num("PaLookahead") != p.d_num("PaLookahead")) {
+            ret.push(",lookahead=${rip.enc.fmt(p.num("PaLookahead"))}")
+        }
+        if (p.sel("PaLtr") != p.d_sel("PaLtr")) {
+            ret.push(",ltr=${p.value_text("PaLtr")}")
+        }
+        if (p.sel("PaPaq") != p.d_sel("PaPaq")) {
+            ret.push(",paq=${p.value_text("PaPaq")}")
+        }
+        if (p.sel("PaTaq") != p.d_sel("PaTaq")) {
+            ret.push(",taq=${p.sel("PaTaq")}")
+        }
+        if (p.sel("PaMotionQuality") != p.d_sel("PaMotionQuality")) {
+            ret.push(",motion-quality=${p.value_text("PaMotionQuality")}")
+        }
+        return "--pa ${rip.enc.trim_comma(ret)}".trim()
+    }
+    ""
+}
+
+fn get_padding_args(p: rip.enc.Params) -> str {
+    (if p.on("Pad") { "--vpp-pad ${rip.enc.fmt(p.num("PadLeft"))},${rip.enc.fmt(p.num("PadTop"))},${rip.enc.fmt(p.num("PadRight"))},${rip.enc.fmt(p.num("PadBottom"))}" } else { "" })
+}
+
+fn get_pmd_args(p: rip.enc.Params) -> str {
+    if p.on("Pmd") {
+        let ret: str = ""
+        if (p.num("PmdApplyCount") != p.d_num("PmdApplyCount")) {
+            ret.push(",apply_count=${rip.enc.fmt(p.num("PmdApplyCount"))}")
+        }
+        if (p.num("PmdStrength") != p.d_num("PmdStrength")) {
+            ret.push(",strength=${rip.enc.fmt(p.num("PmdStrength"))}")
+        }
+        if (p.num("PmdThreshold") != p.d_num("PmdThreshold")) {
+            ret.push(",threshold=${rip.enc.fmt(p.num("PmdThreshold"))}")
+        }
+        return "--vpp-pmd ${rip.enc.trim_comma(ret)}".trim()
+    }
+    ""
+}
+
+fn get_qp_max_args(p: rip.enc.Params) -> str {
+    if (p.visible("QPMax8I") && !(std.num.min(std.num.min(p.num("QPMax8I"), p.num("QPMax8P")), p.num("QPMax8B")) == p.hi("QPMax8I"))) {
+        return "${p.help_sw("QPMax8")} ${rip.enc.fmt(p.num("QPMax8I"))}:${rip.enc.fmt(p.num("QPMax8P"))}:${rip.enc.fmt(p.num("QPMax8B"))}"
+    }
+    if (p.visible("QPMax10I") && !(std.num.min(std.num.min(p.num("QPMax10I"), p.num("QPMax10P")), p.num("QPMax10B")) == p.hi("QPMax10I"))) {
+        return "${p.help_sw("QPMax10")} ${rip.enc.fmt(p.num("QPMax10I"))}:${rip.enc.fmt(p.num("QPMax10P"))}:${rip.enc.fmt(p.num("QPMax10B"))}"
+    }
+    if (p.visible("QPMaxAV1I") && !(std.num.min(std.num.min(p.num("QPMaxAV1I"), p.num("QPMaxAV1P")), p.num("QPMaxAV1B")) == p.hi("QPMaxAV1I"))) {
+        return "${p.help_sw("QPMaxAV1")} ${rip.enc.fmt(p.num("QPMaxAV1I"))}:${rip.enc.fmt(p.num("QPMaxAV1P"))}:${rip.enc.fmt(p.num("QPMaxAV1B"))}"
+    }
+    ""
+}
+
+fn get_qp_min_args(p: rip.enc.Params) -> str {
+    if (p.visible("QPMin8I") && !(std.num.max(std.num.max(p.num("QPMin8I"), p.num("QPMin8P")), p.num("QPMin8B")) == p.lo("QPMin8I"))) {
+        return "${p.help_sw("QPMin8")} ${rip.enc.fmt(p.num("QPMin8I"))}:${rip.enc.fmt(p.num("QPMin8P"))}:${rip.enc.fmt(p.num("QPMin8B"))}"
+    }
+    if (p.visible("QPMin10I") && !(std.num.max(std.num.max(p.num("QPMin10I"), p.num("QPMin10P")), p.num("QPMin10B")) == p.lo("QPMin10I"))) {
+        return "${p.help_sw("QPMin10")} ${rip.enc.fmt(p.num("QPMin10I"))}:${rip.enc.fmt(p.num("QPMin10P"))}:${rip.enc.fmt(p.num("QPMin10B"))}"
+    }
+    if (p.visible("QPMinAV1I") && !(std.num.max(std.num.max(p.num("QPMinAV1I"), p.num("QPMinAV1P")), p.num("QPMinAV1B")) == p.lo("QPMinAV1I"))) {
+        return "${p.help_sw("QPMinAV1")} ${rip.enc.fmt(p.num("QPMinAV1I"))}:${rip.enc.fmt(p.num("QPMinAV1P"))}:${rip.enc.fmt(p.num("QPMinAV1B"))}"
+    }
+    ""
+}
+
+fn get_resize_args(p: rip.enc.Params) -> str {
+    if p.on("Resize") {
+        let ret: str = ""
+        if (p.sel("ResizeAlgo") != p.d_sel("ResizeAlgo")) {
+            ret.push(",algo=${p.value_text("ResizeAlgo")}")
+        }
+        if p.visible("ResizeLibplaceboFilter") {
+            ret.push("-${p.value_text("ResizeLibplaceboFilter")}")
+            if (p.num("ResizeLibplaceboPlRadius") >= 0.0) {
+                ret.push(",pl-radius=${rip.enc.fmt(p.num("ResizeLibplaceboPlRadius"))}")
+            }
+            if (p.num("ResizeLibplaceboPlClamp") != p.d_num("ResizeLibplaceboPlClamp")) {
+                ret.push(",pl-clamp=${rip.enc.fmt(p.num("ResizeLibplaceboPlClamp"))}")
+            }
+            if (p.num("ResizeLibplaceboPlTaper") != p.d_num("ResizeLibplaceboPlTaper")) {
+                ret.push(",pl-taper=${rip.enc.fmt(p.num("ResizeLibplaceboPlTaper"))}")
+            }
+            if (p.num("ResizeLibplaceboPlBlur") != p.d_num("ResizeLibplaceboPlBlur")) {
+                ret.push(",pl-blur=${rip.enc.fmt(p.num("ResizeLibplaceboPlBlur"))}")
+            }
+            if (p.num("ResizeLibplaceboPlAntiring") != p.d_num("ResizeLibplaceboPlAntiring")) {
+                ret.push(",pl-antiring=${rip.enc.fmt(p.num("ResizeLibplaceboPlAntiring"))}")
+            }
+        }
+        // Without any setting the encoder's own choice is meant, and the bare switch is an error.
+        if ret.is_empty() { return "" }
+        return "${p.sw("Resize")} ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_screen_content_tools_args(p: rip.enc.Params) -> str {
+    if p.on("ScreenContentTools") {
+        let ret: str = ""
+        if (p.on("ScreenContentToolsPaletteMode") != p.d_on("ScreenContentToolsPaletteMode")) {
+            ret.push(",palette-mode=${std.text.ascii_lower_str((if p.on("ScreenContentToolsPaletteMode") { "on" } else { "off" }))}")
+        }
+        if (p.on("ScreenContentToolsForceIntegerMv") != p.d_on("ScreenContentToolsForceIntegerMv")) {
+            ret.push(",force-integer-mv=${std.text.ascii_lower_str((if p.on("ScreenContentToolsForceIntegerMv") { "on" } else { "off" }))}")
+        }
+        return "${p.sw("ScreenContentTools")} ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_smooth_args(p: rip.enc.Params) -> str {
+    if p.on("Smooth") {
+        let ret: str = ""
+        if (p.num("SmoothQuality") != p.d_num("SmoothQuality")) {
+            ret.push(",quality=${rip.enc.fmt(p.num("SmoothQuality"))}")
+        }
+        if (p.num("SmoothQP") != p.d_num("SmoothQP")) {
+            ret.push(",qp=${rip.enc.fmt(p.num("SmoothQP"))}")
+        }
+        if (p.sel("SmoothPrec") != p.d_sel("SmoothPrec")) {
+            ret.push(",prec=${p.value_text("SmoothPrec")}")
+        }
+        return "--vpp-smooth ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_transform(p: rip.enc.Params) -> str {
+    let ret: str = ""
+    if p.on("TransformFlipX") {
+        ret.push(",flip_x=true")
+    }
+    if p.on("TransformFlipY") {
+        ret.push(",flip_y=true")
+    }
+    if p.on("TransformTranspose") {
+        ret.push(",transpose=true")
+    }
+    if (ret != "") {
+        return "--vpp-transform ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_tweak_args(p: rip.enc.Params) -> str {
+    if p.on("Tweak") {
+        let ret: str = ""
+        if (p.num("TweakBrightness") != p.d_num("TweakBrightness")) {
+            ret.push(",brightness=${rip.enc.fmt(p.num("TweakBrightness"))}")
+        }
+        if (p.num("TweakContrast") != p.d_num("TweakContrast")) {
+            ret.push(",contrast=${rip.enc.fmt(p.num("TweakContrast"))}")
+        }
+        if (p.num("TweakSaturation") != p.d_num("TweakSaturation")) {
+            ret.push(",saturation=${rip.enc.fmt(p.num("TweakSaturation"))}")
+        }
+        if (p.num("TweakGamma") != p.d_num("TweakGamma")) {
+            ret.push(",gamma=${rip.enc.fmt(p.num("TweakGamma"))}")
+        }
+        if (p.num("TweakHue") != p.d_num("TweakHue")) {
+            ret.push(",hue=${rip.enc.fmt(p.num("TweakHue"))}")
+        }
+        if (p.sel("TweakSwapuv") != p.d_sel("TweakSwapuv")) {
+            ret.push(",swapuv=${p.value_text("TweakSwapuv")}")
+        }
+        return "--vpp-tweak ${rip.enc.trim_comma(ret)}".trim()
+    }
+    ""
+}
+
+fn get_unsharp(p: rip.enc.Params) -> str {
+    if p.on("Unsharp") {
+        let ret: str = ""
+        if (p.num("UnsharpRadius") != p.d_num("UnsharpRadius")) {
+            ret.push(",radius=${rip.enc.fmt(p.num("UnsharpRadius"))}")
+        }
+        if (p.num("UnsharpWeight") != p.d_num("UnsharpWeight")) {
+            ret.push(",weight=${rip.enc.fmt(p.num("UnsharpWeight"))}")
+        }
+        if (p.num("UnsharpThreshold") != p.d_num("UnsharpThreshold")) {
+            ret.push(",threshold=${rip.enc.fmt(p.num("UnsharpThreshold"))}")
+        }
+        return "--vpp-unsharp ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn get_warpsharp_args(p: rip.enc.Params) -> str {
+    if p.on("Warpsharp") {
+        let ret: str = ""
+        if (p.num("WarpsharpThreshold") != p.d_num("WarpsharpThreshold")) {
+            ret.push(",threshold=${rip.enc.fmt(p.num("WarpsharpThreshold"))}")
+        }
+        if (p.num("WarpsharpBlur") != p.d_num("WarpsharpBlur")) {
+            ret.push(",blur=${rip.enc.fmt(p.num("WarpsharpBlur"))}")
+        }
+        if (p.num("WarpsharpType") != p.d_num("WarpsharpType")) {
+            ret.push(",type=${rip.enc.fmt(p.num("WarpsharpType"))}")
+        }
+        if (p.num("WarpsharpDepth") != p.d_num("WarpsharpDepth")) {
+            ret.push(",depth=${rip.enc.fmt(p.num("WarpsharpDepth"))}")
+        }
+        if (p.num("WarpsharpChroma") != p.d_num("WarpsharpChroma")) {
+            ret.push(",chroma=${rip.enc.fmt(p.num("WarpsharpChroma"))}")
+        }
+        return "--vpp-warpsharp ${rip.enc.trim_comma(ret)}"
+    }
+    ""
+}
+
+fn import_deinterlacer(mut p: rip.enc.Params, param: str, arg: str) {
+    match param {
+        "--vpp-afs" => {
+            rip.enc.import_list(mut p, "Deinterlacer", arg, [("preset", "AfsPreset"), ("ini", "AfsINI"), ("left", "AfsLeft"), ("right", "AfsRight"), ("top", "AfsTop"), ("bottom", "AfsBottom"), ("method_switch", "AfsMethodSwitch"), ("coeff_shift", "AfsCoeffShift"), ("thre_shift", "AfsThreShift"), ("thre_deint", "AfsThreDeint"), ("thre_motion_y", "AfsThreMotionY"), ("thre_motion_c", "AfsThreMotionC"), ("level", "AfsLevel"), ("shift", "AfsShift"), ("drop", "AfsDrop"), ("smooth", "AfsSmooth"), ("24fps", "Afs24fps"), ("tune", "AfsTune"), ("rff", "AfsRFF"), ("timecode", "AfsTimecode"), ("log", "AfsLog")])
+            p.set_sel("Deinterlacer", 1)
+        }
+        "--vpp-nnedi" => {
+            rip.enc.import_list(mut p, "Deinterlacer", arg, [("field", "NnediField"), ("nns", "NnediNns"), ("nsize", "NnediNsize"), ("quality", "NnediQuality"), ("prescreen", "NnediPrescreen"), ("errortype", "NnediErrortype"), ("prec", "NnediPrec"), ("weightfile", "NnediWeightfile")])
+            p.set_sel("Deinterlacer", 2)
+            // The mode is a number here.
+            for part in arg.split(",") { if part.starts_with("prescreen=") { p.set_sel("NnediPrescreen", rip.enc.to_int(part[10..part.len()].clone())) } }
+        }
+        "--vpp-yadif" => {
+            rip.enc.import_list(mut p, "Deinterlacer", arg, [("mode", "Yadif")])
+            p.set_sel("Deinterlacer", 3)
+        }
+        _ => {}
+    }
+}

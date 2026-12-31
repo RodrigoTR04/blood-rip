@@ -1,0 +1,197 @@
+/// Settings, templates, projects and the job list on disk.
+namespace rip.store
+
+/// A command that runs when something happens.
+@derive(std.Json, Eq, Show)
+pub struct Event {
+    pub name: str = "New Event"
+    pub active: bool = true
+    /// One of [[rip.store.WHEN]].
+    pub when: str = "After Job Processed"
+    pub command: str = ""
+    /// Runs only when `macro op value` holds; without a macro it always runs.
+    pub macro: str = ""
+    pub op: str = "is"
+    pub value: str = ""
+}
+pub const WHEN: [str; 11] = ["After Source Opened", "Before Job Adding", "After Job Added", "Before Job Processed", "Before Processing", "After Video Encoded", "After Job Muxed", "After Job Processed", "After Job Failed", "After Jobs Processed", "Application Exit"]
+pub const OPS: [str; 8] = ["is", "is not", "contains", "does not contain", "begins with", "ends with", "greater than", "less than"]
+
+/// Filters the user has saved.
+@derive(std.Json, Eq, Show)
+pub struct SavedFilter { pub engine: rip.Engine, pub filter: rip.Filter }
+
+@derive(std.Json, Eq, Show)
+pub struct SavedEncoder { pub name: str, pub encoder: str, pub values: Vec<rip.Value>, pub muxer: str = "" }
+
+@derive(std.Json, Eq, Show)
+pub struct Settings {
+    pub version: u64 = 1
+    pub tools: rip.tools.Tools = rip.tools.Tools {}
+    pub apps_dir: str = ""
+    /// How many audio tracks and video chunks run at once.
+    pub parallel: u64 = 2
+    pub nice: u64 = 10
+    pub temp_root: str = ""
+    pub template: str = "Automatic Workflow"
+    pub recent: Vec<str> = []
+    pub events: Vec<Event> = []
+    pub filters: Vec<SavedFilter> = []
+    pub encoders: Vec<SavedEncoder> = []
+    pub dark: bool = true
+    pub finish_action: str = "Nothing"
+    pub notify: bool = true
+    pub demuxers: Vec<rip.extras.Demuxer> = rip.extras.default_demuxers()
+    pub menu: Vec<rip.commands.MenuItem> = rip.commands.default_menu()
+    pub animation: rip.extras.Animation = rip.extras.Animation {}
+    /// `owner/name` on GitHub.
+    pub update_repo: str = ""
+}
+
+pub fn config_dir() -> str needs { std.sys.Env } {
+    let x = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if !x.is_empty() { return "$x/blood-rip" }
+    "${std.sys.Env.var("HOME") ?? "."}/.config/blood-rip"
+}
+
+/// Writes through a temporary file, so a crash can't leave half a project behind.
+pub fn save_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(rip.files.dir(path))?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
+}
+
+pub fn read_text(path: str) -> Option<str> needs { std.sys.Fs } { let t: Option<str> = try std.sys.Fs.read_text(path); t }
+
+@derive(Eq, Show) pub enum LoadError { Missing { path: str }, Damaged { path: str } }
+
+/// Loads the settings. A damaged file is kept as `settings.json.bad`.
+pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
+    let path = "$dir/settings.json"
+    let .Some(text) = read_text(path) else { return Settings {} }
+    let s: Option<Settings> = try std.json.decode<Settings>(text)
+    match s { .Some(v) => v.clone(), .None => { let _: Option<()> = try std.sys.Fs.rename(path, "$path.bad"); Settings {} } }
+}
+pub fn save_settings(dir: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } { save_text("$dir/settings.json", std.json.format_pretty(std.json.encode(s)) ?? std.json.encode(s))? }
+
+pub fn save_project(path: str, p: rip.Project) needs { std.sys.Fs } fails { std.sys.IoError } { save_text(path, std.json.format_pretty(std.json.encode(p)) ?? std.json.encode(p))? }
+pub fn load_project(path: str) -> rip.Project needs { std.sys.Fs } fails { LoadError } {
+    let .Some(text) = read_text(path) else { fail LoadError.Missing { path: path.clone() } }
+    std.json.decode<rip.Project>(text) catch { std.json.Bad { .. } => fail LoadError.Damaged { path: path.clone() } }
+}
+
+// ---- templates
+
+pub fn new_project(engine: rip.Engine, tools: rip.tools.Tools) -> rip.Project {
+    let p = rip.Project { engine, filters: rip.script.defaults(engine) }
+    p.encoder = if tools.has("x265") { "x265" } else if tools.has("SvtAv1EncApp") { "svtav1" } else { "ffmpeg" }
+    if p.encoder == "ffmpeg" { p.values = [rip.Value { key: "-c:v", value: "${svt_index()}" }, rip.Value { key: "Quality", value: "30" }] }
+    p.muxer.name = if tools.has("mkvmerge") { "MKV (mkvmerge)" } else { "ffmpeg | MKV" }
+    p
+}
+/// ffmpeg nearly always has SVT-AV1, while many builds leave x264 and x265 out.
+fn svt_index() -> u64 {
+    let e = rip.enc.open("ffmpeg")
+    let i = e.at("Codec")
+    for k in 0..e.defs[i].values.len() { if e.defs[i].values[k] == "libsvtav1" { return k } }
+    0
+}
+
+pub const BUILT_IN: [str; 4] = ["Automatic Workflow", "Manual Workflow", "Remux", "Automatic Workflow VapourSynth"]
+
+pub fn built_in(name: str, tools: rip.tools.Tools) -> rip.Project {
+    let engine = if name.ends_with("VapourSynth") { rip.Engine.VapourSynth } else { rip.Engine.FFmpeg }
+    let p = new_project(engine, tools)
+    p.template = name.clone()
+    match name {
+        "Manual Workflow" => { p.opts.auto_crop = false; p.opts.remind_crop = true; p.opts.remind_filters = true; p.opts.remind_cut = true }
+        "Remux" => { p.encoder = "copy"; p.values = []; p.opts.auto_crop = false }
+        _ => {}
+    }
+    p
+}
+
+pub fn templates(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for n in BUILT_IN { out.push(n.clone()) }
+    for f in rip.files.list("$dir/templates") { if f.ends_with(".json") && !out.contains(rip.files.base(f)) { out.push(rip.files.base(f)) } }
+    out
+}
+pub fn load_template(dir: str, name: str, tools: rip.tools.Tools) -> rip.Project needs { std.sys.Fs } {
+    let p: Option<rip.Project> = try load_project("$dir/templates/$name.json")
+    match p { .Some(x) => { let c = x.clone(); c.template = name.clone(); c }, .None => built_in(name, tools) }
+}
+/// A project without anything that belongs to one source.
+pub fn as_template(p: rip.Project) -> rip.Project {
+    let t = p.clone()
+    t.source = ""
+    t.source_index = ""
+    t.dv_file = ""
+    t.hdr10plus_file = ""
+    t.sources = []
+    t.media = rip.media.Media {}
+    t.target = ""
+    t.temp_dir = ""
+    t.tracks = []
+    t.subtitles = []
+    t.ranges = []
+    t.crop = rip.Crop {}
+    t.compressibility = 0.0
+    t.out_frames = 0
+    t.script_error = ""
+    t.skipped = []
+    t.muxer.chapters = ""
+    t.muxer.cover = ""
+    t.muxer.timestamps = ""
+    t.muxer.attachments = []
+    t
+}
+
+// ---- jobs
+
+@derive(std.Json, Eq, Show)
+pub struct Job { pub name: str, pub path: str, pub active: bool = true, pub state: str = "Waiting", pub error: str = "" }
+@derive(std.Json, Eq, Show)
+struct Jobs { list: Vec<Job> = [] }
+
+/// Changes the job list under a lock, since the window and the worker both do.
+fn edit_jobs(dir: str, f: |mut Vec<Job>| -> ()) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let fd: std.os.Fd = std.sys.Fs.open("$dir/jobs.lock", std.sys.OpenHow.Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, std.os.FlockMode.Exclusive)?
+    let list = jobs(dir)
+    f(mut list)
+    save_text("$dir/jobs.json", std.json.encode(Jobs { list }))?
+}
+
+pub fn jobs(dir: str) -> Vec<Job> needs { std.sys.Fs } {
+    let j: Option<Jobs> = try std.json.decode<Jobs>(read_text("$dir/jobs.json") ?? "")
+    match j { .Some(x) => x.list.clone(), .None => [] }
+}
+pub fn add_job(dir: str, name: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    edit_jobs(dir) { mut l =>
+        for i in 0..l.len() { if l[i].path == path { l[i] = Job { name: name.clone(), path: path.clone() }; return } }
+        l.push(Job { name: name.clone(), path: path.clone() })
+    }?
+}
+pub fn remove_job(dir: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    edit_jobs(dir) { mut l => l.retain { j => j.path != path } }?
+}
+pub fn set_job(dir: str, path: str, active: bool, state: str, error: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    edit_jobs(dir) { mut l =>
+        for i in 0..l.len() { if l[i].path == path { l[i].active = active; l[i].state = state.clone(); l[i].error = error.clone() } }
+    }?
+}
+/// Moves a job up or down in the queue.
+pub fn move_job(dir: str, path: str, up: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    edit_jobs(dir) { mut l =>
+        for i in 0..l.len() {
+            if l[i].path != path { continue }
+            let k = if up { if i == 0 { return } else { i - 1 } } else { if i + 1 == l.len() { return } else { i + 1 } }
+            let a = l[i].clone()
+            l[i] = l[k].clone()
+            l[k] = a
+            return
+        }
+    }?
+}

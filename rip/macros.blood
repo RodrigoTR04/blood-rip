@@ -1,0 +1,141 @@
+/// `%name%` macros in scripts, command lines and file names.
+namespace rip.macros
+
+/// What macros can refer to.
+pub struct Env {
+    pub project: rip.Project
+    pub tools: rip.tools.Tools
+    /// Local time as `2026-01-31` and `23-59-58`.
+    pub date: str = ""
+    pub time: str = ""
+    pub settings_dir: str = ""
+    pub encoder_out: str = ""
+    pub encoder_settings: str = ""
+    /// Extra macros, such as the audio ones, checked first.
+    pub extra: Vec<(str, str)> = []
+    /// Write paths for a Windows program that runs in Wine.
+    pub wine: bool = false
+}
+pub fn Env.with_paths(e: Env, wine: bool) -> Env { let c = e.clone(); c.wine = wine; c }
+
+/// `(name, what it stands for)`, for the macro list.
+pub const HELP: [(str, str); 55] = [
+    ("dv_file", "Dolby Vision metadata file"), ("hdr10plus_path", "HDR10+ metadata file")
+    ("app_dir:name", "Folder of a tool, as in %app_dir:x265%"), ("app_path:name", "Path of a tool, as in %app_path:x265%")
+    ("audio_bitrate", "Bitrate of all audio tracks in kbit/s"), ("audio_bitrate:X", "Bitrate of track X")
+    ("audio_channels:X", "Channels of track X"), ("audio_codec:X", "Codec of track X"), ("audio_delay:X", "Delay of track X")
+    ("audio_file:X", "File of track X"), ("audio_file1", "File of the first track"), ("audio_file2", "File of the second track")
+    ("compressibility", "Compressibility"), ("crop_bottom", "Cropped at the bottom"), ("crop_height", "Height after cropping")
+    ("crop_left", "Cropped at the left"), ("crop_right", "Cropped at the right"), ("crop_top", "Cropped at the top")
+    ("crop_width", "Width after cropping"), ("current_date", "Date"), ("current_time", "Time"), ("current_time24", "Time, 24 hours")
+    ("empty", "Nothing; clears a default"), ("encoder", "Encoder name"), ("encoder_ext", "Encoder output extension")
+    ("encoder_out_file", "Encoder output file"), ("encoder_profile", "Encoder id"), ("encoder_settings", "Encoder switches")
+    ("filter:category", "Script of a filter"), ("isfilteractive:category", "1 when the filter is on, else 0")
+    ("muxer_ext", "Container extension"), ("settings_dir", "Settings folder"), ("source_dir", "Source folder")
+    ("source_dir_name", "Name of the source folder"), ("source_dir_parent", "Folder above the source folder"), ("source_ext", "Source extension")
+    ("source_file", "Source file"), ("source_files", "All source files, quoted"), ("source_framerate", "Source frame rate")
+    ("source_frames", "Source frame count"), ("source_height", "Source height"), ("source_name", "Source name without extension")
+    ("source_seconds", "Source length in seconds"), ("source_width", "Source width"), ("target_dir", "Target folder")
+    ("target_file", "Target file"), ("target_framerate", "Output frame rate"), ("target_frames", "Output frame count")
+    ("target_height", "Output height"), ("target_name", "Target name without extension"), ("target_seconds", "Output length in seconds")
+    ("target_size", "Target size in bytes"), ("target_width", "Output width"), ("temp_dir", "Temp folder"), ("video_bitrate", "Video bitrate in kbit/s")
+]
+
+fn track(e: Env, n: str) -> Option<rip.Track> {
+    let i = std.num.parse_u64(n) ?? 0
+    if i == 0 || i > e.project.tracks.len() { return .None }
+    .Some(e.project.tracks[i - 1].clone())
+}
+
+/// The value of one macro, or nothing when there is no such macro.
+pub fn value(e: Env, name: str) -> Option<str> {
+    for (k, v) in e.extra { if k == name { return .Some(v.clone()) } }
+    let p = e.project
+    let v = p.video()
+    let cut = name.find(":") ?? 0
+    if cut > 0 {
+        let arg = name[cut + 1..name.len()].clone()
+        match name[0..cut].clone() {
+            "app_path" => return .Some(e.tools.path(arg))
+            "app_dir" => return .Some(rip.files.dir(e.tools.path(arg)))
+            "filter" => return .Some(match p.find_filter(arg) { .Some(i) => p.filters[i].script.clone(), .None => "" })
+            "isfilteractive" => return .Some(if p.filter_on(arg) { "1" } else { "0" })
+            "audio_file" => if track(e, arg) is .Some(t) { return .Some(rip.mux.track_file(t)) }
+            "audio_bitrate" => if track(e, arg) is .Some(t) { return .Some("${rip.enc.round_even(rip.audio.kbps(t))}") }
+            "audio_channels" => if track(e, arg) is .Some(t) { return .Some("${t.channels}") }
+            "audio_codec" => if track(e, arg) is .Some(t) { return .Some(if rip.audio.is_encoded(t) { t.profile.clone() } else { t.codec.clone() }) }
+            "audio_delay" => if track(e, arg) is .Some(t) { return .Some("${t.delay}") }
+            _ => {}
+        }
+        return .None
+    }
+    let (cw, ch) = p.cropped()
+    .Some(match name {
+        "empty" => "", "current_date" => e.date.clone(), "current_time" | "current_time24" => e.time.clone()
+        "source_file" => p.source.clone(), "source_name" => rip.files.base(p.source), "source_ext" => rip.files.ext(p.source)
+        "source_dir" => rip.files.dir(p.source), "source_dir_name" => rip.files.name(rip.files.dir(p.source)), "source_dir_parent" => rip.files.dir(rip.files.dir(p.source))
+        "source_width" => "${v.width}", "source_height" => "${v.height}", "source_frames" => "${v.frames}"
+        "source_seconds" => "${rip.enc.round_even(p.media.seconds)}", "source_framerate" => rip.enc.fixed(v.fps(), 6)
+        "source_files" => { let q: Vec<str> = []; for s in p.sources { q.push(rip.enc.quote(if e.wine { rip.tools.wine_path(s) } else { s.clone() })) }; std.text.join(q, " ") }
+        "temp_dir" | "working_dir" => p.temp_dir.clone(), "temp_file" => rip.files.join(p.temp_dir, rip.files.base(p.source))
+        "target_file" => p.target.clone(), "target_name" => rip.files.base(p.target), "target_dir" => rip.files.dir(p.target)
+        "target_temp_file" => rip.files.join(p.temp_dir, rip.files.base(p.target))
+        "target_width" => "${p.width}", "target_height" => "${p.height}", "target_frames" => "${p.out_frames}"
+        "target_seconds" => "${rip.enc.round_even(p.out_seconds())}", "target_framerate" => rip.enc.fixed(p.out_fps(), 6), "target_size" => "${p.size * 1048576}"
+        "crop_left" => "${p.crop.left}", "crop_top" => "${p.crop.top}", "crop_right" => "${p.crop.right}", "crop_bottom" => "${p.crop.bottom}"
+        "crop_width" => "$cw", "crop_height" => "$ch"
+        "video_bitrate" => "${p.bitrate}", "audio_bitrate" => "${rip.enc.round_even(rip.calc.audio_kbps(p))}"
+        "audio_file1" => match track(e, "1") { .Some(t) => rip.mux.track_file(t), .None => "" }
+        "audio_file2" => match track(e, "2") { .Some(t) => rip.mux.track_file(t), .None => "" }
+        "dv_file" => p.dv_file.clone(), "hdr10plus_path" => p.hdr10plus_file.clone()
+        "compressibility" => rip.enc.fixed(p.compressibility, 3)
+        "encoder" => rip.enc.title(p.encoder), "encoder_profile" => p.encoder.clone(), "encoder_ext" => rip.files.ext(e.encoder_out)
+        "encoder_out_file" => e.encoder_out.clone(), "encoder_settings" => e.encoder_settings.clone()
+        "muxer_ext" => rip.mux.ext(p.muxer.name), "settings_dir" => e.settings_dir.clone(), "version" => rip.VERSION.clone()
+        _ => return .None
+    })
+}
+
+/// How expanded values are written.
+@derive(Copy, Eq) pub enum Mode {
+    /// As they are, for scripts and file names.
+    Plain
+    /// Safe inside a shell command: quoted, or escaped when the macro already stands in quotes.
+    Shell
+}
+
+/// Replaces every known macro. Values are inserted once and never expanded again.
+pub fn expand(e: Env, text: str, mode: Mode) -> str {
+    let out = ""
+    let i: u64 = 0
+    let quoted = false
+    let from: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '\\' && i + 1 < text.len() { i += 2; continue }
+        if c == '"' { quoted = !quoted }
+        if c == '%' {
+            let end = text.find_from("%", i + 1) ?? 0
+            if end > i + 1 {
+                let hit = value(e, text[i + 1..end].clone())
+                if hit is .Some(found) {
+                    let v = if e.wine { rip.tools.wine_path(found) } else { found.clone() }
+                    out.push(text[from..i].clone())
+                    out.push(match mode {
+                        .Plain => v.clone()
+                        // Several quoted files, or a list of switches, are already shell text.
+                        .Shell => if raw(text[i + 1..end].clone()) { v.clone() } else if quoted { inner(v) } else { rip.enc.esc(v) }
+                    })
+                    i = end + 1
+                    from = i
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    out.push(text[std.num.min(from, text.len())..text.len()].clone())
+    out
+}
+fn raw(name: str) -> bool { name == "source_files" || name == "encoder_settings" }
+fn inner(v: str) -> str { let q = rip.enc.quote(v); q[1..q.len() - 1].clone() }

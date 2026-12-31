@@ -1,0 +1,363 @@
+/// Audio profiles and the command lines of the audio encoders.
+namespace rip.audio
+
+pub const PROFILES: [str; 14] = ["Copy", "AAC", "AC3", "EAC3", "AC4", "DTS", "FLAC", "MP3", "Opus", "Vorbis", "WAV", "W64", "Command Line", "None"]
+
+fn is_codec(p: rip.enc.Params, name: str) -> bool { p.option_text("Codec") == name }
+fn enc_is(p: rip.enc.Params, name: str) -> bool { encoder(p) == name }
+
+/// The program that encodes: the chosen one when it can write the codec, else the best installed default.
+pub fn encoder(p: rip.enc.Params) -> str {
+    let c = p.option_text("Codec")
+    let pick = p.option_text("Encoder")
+    match pick {
+        "deezy" => if c == "AC3" || c == "AC4" || c == "EAC3" { return pick }
+        "eac3to" => if c == "AAC" || c == "AC3" || c == "DTS" || c == "FLAC" || c == "W64" || c == "WAV" { return pick }
+        "fdkaac" | "qaac" => if c == "AAC" { return pick }
+        "opusenc" => if c == "Opus" { return pick }
+        _ => {}
+    }
+    if c == "AC4" { "deezy" } else { "ffmpeg" }
+}
+
+fn vis(f: fn(rip.enc.Params) -> bool) -> Option<fn(rip.enc.Params) -> bool> { .Some(f) }
+
+fn opt(id: str, path: str, text: str, options: Vec<str>, init: f64, visible: Option<fn(rip.enc.Params) -> bool>) -> rip.enc.Param {
+    rip.enc.Param { id: id.clone(), kind: .Opt, key: id.clone(), path: path.clone(), text: text.clone(), options: options.clone(), init, def: init, visible: visible.clone() }
+}
+fn num(id: str, path: str, text: str, init: f64, min: f64, max: f64, step: f64, visible: Option<fn(rip.enc.Params) -> bool>) -> rip.enc.Param {
+    rip.enc.Param { id: id.clone(), kind: .Num, key: id.clone(), path: path.clone(), text: text.clone(), init, def: init, min, max, step, decimals: if step < 1.0 { 2 } else { 0 }, visible: visible.clone() }
+}
+fn flag(id: str, path: str, text: str, init: bool, visible: Option<fn(rip.enc.Params) -> bool>) -> rip.enc.Param {
+    let v: f64 = if init { 1.0 } else { 0.0 }
+    rip.enc.Param { id: id.clone(), key: id.clone(), path: path.clone(), text: text.clone(), init: v, def: v, visible: visible.clone() }
+}
+
+/// Everything an audio encoder can be told. The values live in [[rip.Track]].
+pub fn defs() -> Vec<rip.enc.Param> {
+    let d: Vec<rip.enc.Param> = []
+    let ff = vis({ (p: rip.enc.Params) -> bool => encoder(p) == "ffmpeg" })
+    let opus = vis({ (p: rip.enc.Params) -> bool => encoder(p) == "opusenc" })
+    let ffopus = vis({ (p: rip.enc.Params) -> bool => encoder(p) == "ffmpeg" && p.option_text("Codec") == "Opus" })
+    let qaac = vis({ (p: rip.enc.Params) -> bool => encoder(p) == "qaac" })
+    let fdk = vis({ (p: rip.enc.Params) -> bool => encoder(p) == "fdkaac" })
+    let deezy = vis({ (p: rip.enc.Params) -> bool => encoder(p) == "deezy" })
+    let eac = vis({ (p: rip.enc.Params) -> bool => encoder(p) == "eac3to" })
+    let loud = vis({ (p: rip.enc.Params) -> bool => p.on("Normalize") && p.sel("NormalizeMode") == 1 })
+    let dyn = vis({ (p: rip.enc.Params) -> bool => p.on("Normalize") && p.sel("NormalizeMode") == 2 })
+    d.push(opt("Codec", "Basic", "Codec", ["AAC", "AC3", "AC4", "EAC3", "DTS", "FLAC", "MP3", "Opus", "Vorbis", "W64", "WAV"], 0.0, .None))
+    d.push(opt("Encoder", "Basic", "Encoder", ["Automatic", "ffmpeg", "qaac", "fdkaac", "opusenc", "eac3to", "deezy"], 0.0, .None))
+    d.push(opt("RateMode", "Basic", "Rate Mode", ["CBR", "ABR", "VBR"], 2.0, vis({ (p: rip.enc.Params) -> bool => is_codec(p, "AAC") || is_codec(p, "MP3") || is_codec(p, "Vorbis") })))
+    d.push(num("Bitrate", "Basic", "Bitrate", 256.0, 8.0, 6144.0, 8.0, vis({ (p: rip.enc.Params) -> bool => uses_bitrate(p) })))
+    d.push(num("Quality", "Basic", "Quality", 3.0, 0.0, 127.0, 1.0, vis({ (p: rip.enc.Params) -> bool => uses_quality(p) })))
+    d.push(opt("Channels", "Basic", "Channels", ["Original", "1 (Mono)", "2 (Stereo)", "5.1", "6.1", "7.1"], 0.0, .None))
+    d.push(opt("SamplingRate", "Basic", "Sampling Rate", ["Original", "11025", "22050", "44100", "48000", "88200", "96000"], 0.0, .None))
+    d.push(flag("CenterStereo", "Basic", "Keep dialogue clear when mixing to stereo", false, ff.clone()))
+    d.push(flag("CoreOnly", "Basic", "Extract DTS core", false, vis({ (p: rip.enc.Params) -> bool => is_codec(p, "DTS") })))
+    d.push(opt("Bits", "Basic", "Bit Depth", ["Original", "16 Bit", "24 Bit", "32 Bit", "32 Bit float"], 0.0, vis({ (p: rip.enc.Params) -> bool => encoder(p) == "ffmpeg" && (is_codec(p, "FLAC") || is_codec(p, "WAV") || is_codec(p, "W64")) })))
+    d.push(flag("FdkInFfmpeg", "Basic", "Use libfdk_aac", false, vis({ (p: rip.enc.Params) -> bool => encoder(p) == "ffmpeg" && is_codec(p, "AAC") })))
+    d.push(opt("Frames", "Basic", "Samples per Frame", ["Automatic", "768", "1536"], 0.0, vis({ (p: rip.enc.Params) -> bool => encoder(p) == "ffmpeg" && is_codec(p, "EAC3") })))
+    d.push(flag("Normalize", "Volume", "Normalize", true, .None))
+    d.push(opt("NormalizeMode", "Volume", "Method", ["Peak (volumedetect)", "Loudness (loudnorm)", "Dynamic (dynaudnorm)"], 0.0, vis({ (p: rip.enc.Params) -> bool => p.on("Normalize") && encoder(p) != "eac3to" && encoder(p) != "deezy" })))
+    d.push(num("LoudI", "Volume", "Integrated Loudness", -24.0, -70.0, -5.0, 0.1, loud.clone()))
+    d.push(num("LoudTP", "Volume", "True Peak", -2.0, -9.0, 0.0, 0.1, loud.clone()))
+    d.push(num("LoudLRA", "Volume", "Loudness Range", 7.0, 1.0, 50.0, 0.1, loud))
+    d.push(num("DynF", "Volume", "Frame Length", 500.0, 10.0, 8000.0, 10.0, dyn.clone()))
+    d.push(num("DynG", "Volume", "Window Size", 31.0, 3.0, 301.0, 2.0, dyn.clone()))
+    d.push(num("DynP", "Volume", "Peak Value", 0.95, 0.0, 1.0, 0.05, dyn.clone()))
+    d.push(num("DynM", "Volume", "Maximum Gain", 10.0, 1.0, 100.0, 1.0, dyn.clone()))
+    d.push(num("DynR", "Volume", "Target RMS", 0.0, 0.0, 1.0, 0.1, dyn.clone()))
+    d.push(num("DynS", "Volume", "Compress Factor", 0.0, 0.0, 30.0, 1.0, dyn.clone()))
+    d.push(flag("DynN", "Volume", "Couple channels", true, dyn.clone()))
+    d.push(flag("DynC", "Volume", "Correct DC bias", false, dyn.clone()))
+    d.push(flag("DynB", "Volume", "Alternative boundary mode", false, dyn))
+    d.push(opt("OpusRate", "Encoder", "Rate Mode", ["VBR", "CVBR", "CBR"], 0.0, vis({ (p: rip.enc.Params) -> bool => is_codec(p, "Opus") })))
+    d.push(opt("OpusApp", "Encoder", "Application", ["Voip", "Audio", "Low Delay"], 1.0, ffopus.clone()))
+    d.push(opt("OpusFrame", "Encoder", "Frame Size", ["2.5", "5", "10", "20", "40", "60"], 3.0, vis({ (p: rip.enc.Params) -> bool => is_codec(p, "Opus") })))
+    d.push(num("OpusMap", "Encoder", "Mapping Family", -1.0, -1.0, 255.0, 1.0, ffopus))
+    d.push(num("OpusComp", "Encoder", "Complexity", 10.0, 0.0, 10.0, 1.0, vis({ (p: rip.enc.Params) -> bool => is_codec(p, "Opus") })))
+    d.push(num("OpusLoss", "Encoder", "Expected Packet Loss", 0.0, 0.0, 100.0, 1.0, vis({ (p: rip.enc.Params) -> bool => is_codec(p, "Opus") })))
+    d.push(opt("OpusTune", "Encoder", "Tune", ["Automatic", "Music", "Speech"], 0.0, opus.clone()))
+    d.push(flag("OpusPhase", "Encoder", "Allow phase inversion", true, opus.clone()))
+    d.push(num("OpusDelay", "Encoder", "Maximum Delay", 1000.0, 0.0, 1000.0, 10.0, opus))
+    d.push(opt("QaacMode", "Encoder", "Mode", ["TVBR", "CVBR", "ABR", "CBR"], 0.0, qaac.clone()))
+    d.push(num("QaacQuality", "Encoder", "Encoder Quality", 2.0, 0.0, 2.0, 1.0, qaac.clone()))
+    d.push(num("QaacLowpass", "Encoder", "Lowpass", 0.0, 0.0, 96000.0, 100.0, qaac.clone()))
+    d.push(flag("QaacHE", "Encoder", "High Efficiency", false, qaac.clone()))
+    d.push(flag("QaacNoDither", "Encoder", "No dither", false, qaac.clone()))
+    d.push(flag("QaacNoDelay", "Encoder", "No delay", false, qaac))
+    d.push(num("FdkProfile", "Encoder", "Profile", 2.0, 2.0, 129.0, 1.0, fdk.clone()))
+    d.push(num("FdkBandwidth", "Encoder", "Bandwidth", 0.0, 0.0, 96000.0, 100.0, fdk.clone()))
+    d.push(num("FdkGapless", "Encoder", "Gapless Mode", 0.0, 0.0, 2.0, 1.0, fdk.clone()))
+    d.push(num("FdkSbrRatio", "Encoder", "SBR Ratio", 0.0, 0.0, 2.0, 1.0, fdk.clone()))
+    d.push(num("FdkLowDelaySbr", "Encoder", "Low Delay SBR", 0.0, 0.0, 1.0, 1.0, fdk.clone()))
+    d.push(num("FdkTransport", "Encoder", "Transport Format", 0.0, 0.0, 10.0, 1.0, fdk.clone()))
+    d.push(flag("FdkAfterburner", "Encoder", "Afterburner", true, fdk.clone()))
+    d.push(flag("FdkCrc", "Encoder", "Add CRC to ADTS header", false, fdk.clone()))
+    d.push(flag("FdkMoov", "Encoder", "Place moov before mdat", false, fdk.clone()))
+    d.push(flag("FdkSbrDelay", "Encoder", "Count SBR delay", false, fdk.clone()))
+    d.push(flag("FdkHeader", "Encoder", "Header period", false, fdk))
+    d.push(opt("DeezyMode", "Encoder", "EAC3 Mode", ["Ddp", "Ddp Bluray", "Atmos"], 0.0, deezy.clone()))
+    d.push(opt("DeezyAtmos", "Encoder", "Atmos Target", ["Streaming", "Bluray"], 0.0, deezy.clone()))
+    d.push(opt("DeezyDrc", "Encoder", "Dynamic Range", ["Film Standard", "Film Light", "Music Standard", "Music Light", "Speech"], 3.0, deezy.clone()))
+    d.push(flag("DeezyKeep", "Encoder", "Keep temp files", false, deezy))
+    d.push(flag("EacDown16", "Encoder", "Down to 16 bit", false, eac.clone()))
+    d.push(opt("EacStereo", "Encoder", "Stereo Downmix", ["Simple", "Dolby Pro Logic II"], 0.0, eac.clone()))
+    d.push(opt("EacRate", "Encoder", "Frame Rate", ["Keep", "PAL speedup", "Reverse PAL speedup"], 0.0, eac))
+    d.push(num("ProbeSize", "Encoder", "Probe Size (MB)", 5.0, 1.0, 1000.0, 1.0, ff.clone()))
+    d.push(num("AnalyzeDuration", "Encoder", "Analyze Duration (s)", 5.0, 1.0, 1000.0, 1.0, ff))
+    d.push(rip.enc.Param { id: "Custom", kind: .Str, key: "Custom", path: "Custom", text: "Custom Switches", quotes: .Never })
+    d
+}
+
+fn uses_quality(p: rip.enc.Params) -> bool {
+    if enc_is(p, "qaac") { return p.sel("QaacMode") == 0 }
+    (is_codec(p, "AAC") || is_codec(p, "MP3") || is_codec(p, "Vorbis")) && p.sel("RateMode") == 2
+}
+fn uses_bitrate(p: rip.enc.Params) -> bool {
+    if is_codec(p, "FLAC") || is_codec(p, "WAV") || is_codec(p, "W64") { return false }
+    !uses_quality(p)
+}
+
+/// The parameters for a codec profile, at StaxRip's starting values.
+pub fn params_for(profile: str) -> rip.enc.Params {
+    let p = rip.enc.Params.new("Audio Options", " ", defs())
+    let i = p.at("Codec")
+    for k in 0..p.defs[i].options.len() { if p.defs[i].options[k] == profile { p.set_sel("Codec", k.to_i64()) } }
+    match profile {
+        "AC3" | "EAC3" => p.set_num("Bitrate", 640.0)
+        "AC4" => p.set_num("Bitrate", 320.0)
+        "DTS" => p.set_num("Bitrate", 1536.0)
+        "MP3" => p.set_num("Quality", 4.0)
+        "Vorbis" => p.set_num("Quality", 5.0)
+        _ => {}
+    }
+    p
+}
+
+pub fn is_encoded(t: rip.Track) -> bool { t.profile != "Copy" && t.profile != "None" && t.profile != "Command Line" }
+
+pub fn params_of(t: rip.Track) -> rip.enc.Params {
+    let p = params_for(t.profile)
+    let saved: Vec<(str, str)> = []
+    for v in t.values { saved.push((v.key.clone(), v.value.clone())) }
+    let _ = p.restore(saved)
+    p
+}
+
+pub fn out_channels(t: rip.Track, p: rip.enc.Params) -> u64 {
+    match p.sel("Channels") { 1 => 1, 2 => 2, 3 => 6, 4 => 7, 5 => 8, _ => if t.channels == 0 { 6 } else { t.channels } }
+}
+
+/// The track's bitrate in kbit/s, estimated for quality and lossless modes.
+pub fn kbps(t: rip.Track) -> f64 {
+    match t.profile { "None" => return 0.0, "Copy" | "Command Line" => return t.source_kbps.to_f64(), _ => {} }
+    let p = params_of(t)
+    let ch = out_channels(t, p).to_f64()
+    let q = p.num("Quality")
+    if uses_quality(p) {
+        return match p.option_text("Codec") {
+            "MP3" => rip.enc.two_point(9.0, 65.0, 0.0, 245.0, q)
+            "Vorbis" => if ch >= 6.0 { rip.enc.two_point(0.0, 120.0, 10.0, 1440.0, q) } else { rip.enc.two_point(0.0, 64.0, 10.0, 500.0, q) }
+            _ => if enc_is(p, "qaac") { rip.enc.two_point(0.0, 6.25 * ch, 127.0, 125.0 * ch, q) } else { rip.enc.two_point(1.0, 6.25 * ch, 5.0, 112.5 * ch, q) }
+        }
+    }
+    if uses_bitrate(p) { return p.num("Bitrate") }
+    let rate = if t.rate == 0 { 48000.0 } else { t.rate.to_f64() }
+    let bits: f64 = match p.sel("Bits") { 1 => 16.0, 2 => 24.0, 3 | 4 => 32.0, _ => if t.bits == 0 { 16.0 } else { t.bits.to_f64() } }
+    rate * bits * ch / 1000.0 * (if is_codec(p, "FLAC") { 0.55 } else { 1.0 })
+}
+
+/// The extension of what the profile writes.
+pub fn out_ext(t: rip.Track) -> str {
+    match t.profile {
+        "AAC" => "m4a", "Vorbis" => "ogg", "Command Line" => "mka", "None" => ""
+        "Copy" => if t.stream < 0 { rip.files.ext(t.file) } else { rip.media.Stream { kind: .Audio, codec: t.codec.clone() }.ext() }
+        c => std.text.ascii_lower_str(c)
+    }
+}
+
+/// What the first pass of `loudnorm` measured.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Loudness { pub i: f64 = 0.0, pub tp: f64 = 0.0, pub lra: f64 = 0.0, pub thresh: f64 = 0.0 }
+
+fn map_arg(t: rip.Track) -> str { if t.stream >= 0 { " -map 0:a:${t.stream}" } else { "" } }
+
+/// The analysis run that peak and loudness normalisation need first, or nothing.
+pub fn analyse_command(t: rip.Track, p: rip.enc.Params, ffmpeg: str) -> str {
+    let e = encoder(p)
+    if !p.on("Normalize") || p.on("CoreOnly") || e == "deezy" || e == "eac3to" || e == "qaac" || p.sel("NormalizeMode") == 2 { return "" }
+    let f = if p.sel("NormalizeMode") == 0 { "volumedetect" } else { "loudnorm=I=${n(p, "LoudI")}:TP=${n(p, "LoudTP")}:LRA=${n(p, "LoudLRA")}:print_format=summary" }
+    "${rip.enc.esc(ffmpeg)} -hide_banner -nostats -i ${rip.enc.esc(t.file)}${map_arg(t)} -sn -vn -af $f -f null -"
+}
+
+fn after(log: str, label: str) -> Option<f64> {
+    for l in log.lines() {
+        let i: Option<u64> = try l.find(label)
+        if i is .Some(at) {
+            let rest = l[at + label.len()..l.len()].trim()
+            let v: Option<f64> = try std.num.parse_f64(rest.split(" ")[0])
+            if v.is_some() { return v }
+        }
+    }
+    .None
+}
+
+/// Reads an analysis log: the gain that reaches full scale, and the loudness.
+pub fn parse_analysis(log: str) -> (f64, Loudness) {
+    let gain = match after(log, "max_volume:") { .Some(v) => if v < 0.0 { 0.0 - v } else { 0.0 }, .None => 0.0 }
+    (gain, Loudness { i: after(log, "Input Integrated:") ?? 0.0, tp: after(log, "Input True Peak:") ?? 0.0, lra: after(log, "Input LRA:") ?? 0.0, thresh: after(log, "Input Threshold:") ?? 0.0 })
+}
+
+fn n(p: rip.enc.Params, id: str) -> str { rip.enc.fmt(p.num(id)) }
+
+/// All audio filters in one `-af`: ffmpeg only uses the last of several.
+fn filters(t: rip.Track, p: rip.enc.Params, gain: f64, loud: Loudness) -> str {
+    let f: Vec<str> = []
+    // Delay first, so every later filter sees the final timeline.
+    if t.delay > 0 { f.push("adelay=${t.delay}:all=1") }
+    if t.delay < 0 { f.push("atrim=start=${rip.enc.fixed((0 - t.delay).to_f64() / 1000.0, 3)},asetpts=PTS-STARTPTS") }
+    if p.on("CenterStereo") && p.sel("Channels") == 2 && t.channels >= 6 {
+        f.push(if t.channels == 8 { "pan=stereo|c0=c2+0.30*c0+0.30*c4+0.30*c6|c1=c2+0.30*c1+0.30*c5+0.30*c7" } else { "pan=stereo|c0=c2+0.30*c0+0.30*c4|c1=c2+0.30*c1+0.30*c5" })
+    }
+    if gain != 0.0 { f.push("volume=${rip.enc.fmt(gain)}dB") }
+    if p.on("Normalize") && p.sel("NormalizeMode") == 1 {
+        f.push("loudnorm=I=${n(p, "LoudI")}:TP=${n(p, "LoudTP")}:LRA=${n(p, "LoudLRA")}:measured_I=${rip.enc.fmt(loud.i)}:measured_TP=${rip.enc.fmt(loud.tp)}:measured_LRA=${rip.enc.fmt(loud.lra)}:measured_thresh=${rip.enc.fmt(loud.thresh)}")
+    }
+    if p.on("Normalize") && p.sel("NormalizeMode") == 2 {
+        let o: Vec<str> = []
+        for (id, k) in [("DynF", "f"), ("DynG", "g"), ("DynP", "p"), ("DynM", "m"), ("DynR", "r"), ("DynS", "s")] { if !p.is_default(id) { o.push("$k=${n(p, id)}") } }
+        if !p.on("DynN") { o.push("n=0") }
+        if p.on("DynC") { o.push("c=1") }
+        if p.on("DynB") { o.push("b=1") }
+        f.push(if o.is_empty() { "dynaudnorm" } else { "dynaudnorm=${std.text.join(o, ":")}" })
+    }
+    if f.is_empty() { "" } else { " -af ${rip.enc.quote(std.text.join(f, ","))}" }
+}
+
+fn channel_args(t: rip.Track, p: rip.enc.Params) -> str {
+    if p.on("CenterStereo") && p.sel("Channels") == 2 && t.channels >= 6 { return "" }
+    if p.sel("Channels") != 0 || p.option_text("Codec") == "Opus" { " -ac ${out_channels(t, p)}" } else { "" }
+}
+fn rate_args(p: rip.enc.Params) -> str { if p.sel("SamplingRate") > 0 { " -ar ${p.option_text("SamplingRate")}" } else { "" } }
+
+/// `-c:a name`, unless the custom switches already choose the codec.
+fn codec_arg(own: bool, name: str) -> str { if own { "" } else { " -c:a $name" } }
+
+fn ffmpeg_codec(t: rip.Track, p: rip.enc.Params) -> str {
+    let b = "${rip.enc.round_even(p.num("Bitrate"))}k"
+    let own = p.str("Custom").contains("-c:a ")
+    match p.option_text("Codec") {
+        "MP3" => "${codec_arg(own, "libmp3lame")}${match p.sel("RateMode") { 0 => " -b:a $b", 1 => " -b:a $b -abr 1", _ => " -q:a ${n(p, "Quality")}" }}"
+        "AC3" => "${codec_arg(own, "ac3")} -b:a $b"
+        "EAC3" => {
+            // ffmpeg picks 768 samples per frame only when the rate is not a whole number.
+            let short = p.sel("Frames") == 1 || (p.sel("Frames") == 0 && p.num("Bitrate") > 960.0)
+            "${codec_arg(own, "eac3")} -b:a ${rip.enc.round_even(p.num("Bitrate"))}${if short { ".1" } else { "" }}k"
+        }
+        "DTS" => if p.on("CoreOnly") { " -bsf:a dca_core -c:a copy" } else { "${codec_arg(own, "dca")} -strict -2 -b:a $b" }
+        "Vorbis" => "${codec_arg(own, "libvorbis")}${if p.sel("RateMode") == 2 { " -q:a ${n(p, "Quality")}" } else { " -b:a $b" }}"
+        "Opus" => {
+            let s = "${codec_arg(own, "libopus")}${match p.sel("OpusRate") { 1 => " -vbr constrained", 2 => " -vbr off", _ => "" }} -b:a $b"
+            match p.sel("OpusApp") { 0 => s.push(" -application voip"), 2 => s.push(" -application lowdelay"), _ => {} }
+            if !p.is_default("OpusFrame") { s.push(" -frame_duration ${p.option_text("OpusFrame")}") }
+            if !p.is_default("OpusMap") { s.push(" -mapping_family ${n(p, "OpusMap")}") }
+            if !p.is_default("OpusComp") { s.push(" -compression_level ${n(p, "OpusComp")}") }
+            if !p.is_default("OpusLoss") { s.push(" -packet_loss ${n(p, "OpusLoss")}") }
+            s
+        }
+        "AAC" => {
+            let vbr = p.sel("RateMode") == 2
+            if p.on("FdkInFfmpeg") { " -c:a libfdk_aac${if vbr { " -vbr ${rip.enc.round_even(std.num.clamp(p.num("Quality"), 1.0, 5.0))}" } else { " -b:a $b" }}" }
+            else { "${codec_arg(own, "aac")}${if vbr { " -q:a ${n(p, "Quality")}" } else { " -b:a $b" }}" }
+        }
+        "FLAC" => "${codec_arg(own, "flac")}${match p.sel("Bits") { 1 => " -sample_fmt s16", 2 => " -sample_fmt s32 -bits_per_raw_sample 24", _ => "" }}"
+        _ => match p.sel("Bits") { 1 => codec_arg(own, "pcm_s16le"), 2 => codec_arg(own, "pcm_s24le"), 3 => codec_arg(own, "pcm_s32le"), 4 => codec_arg(own, "pcm_f32le"), _ => if t.bits == 24 || t.bits == 32 { codec_arg(own, "pcm_s${t.bits}le") } else { codec_arg(own, "pcm_s16le") } }
+    }
+}
+
+/// Decodes the track to WAV on a pipe, for encoders that read only WAV.
+fn pipe_command(t: rip.Track, p: rip.enc.Params, ffmpeg: str, gain: f64, loud: Loudness) -> str {
+    "${rip.enc.esc(ffmpeg)} -loglevel error -hide_banner -i ${rip.enc.esc(t.file)}${map_arg(t)} -vn -sn${filters(t, p, gain, loud)}${channel_args(t, p)}${rate_args(p)} -f wav - | "
+}
+
+/// The command that encodes the track to `out`. `tool` gives a program's path.
+pub fn command(t: rip.Track, p: rip.enc.Params, tools: rip.tools.Tools, analysed: f64, loud: Loudness, out: str) -> str {
+    let gain = t.gain + analysed
+    let e = encoder(p)
+    let prog = if e == "deezy" { "DeeZy" } else { e.clone() }
+    let exe = tools.call(prog)
+    let ff = tools.path("ffmpeg")
+    let custom = if p.str("Custom").trim().is_empty() { "" } else { " ${p.str("Custom").trim()}" }
+    let kb = "${rip.enc.round_even(p.num("Bitrate"))}"
+    let file = tools.arg(prog, t.file)
+    let to = tools.arg(prog, out)
+    match e {
+        "fdkaac" => {
+            let s = "${pipe_command(t, p, ff, gain, loud)}$exe --profile ${n(p, "FdkProfile")}"
+            s.push(if p.sel("RateMode") == 2 { " --bitrate-mode ${rip.enc.round_even(std.num.clamp(p.num("Quality"), 1.0, 5.0))}" } else { " --bitrate $kb" })
+            for (id, sw) in [("FdkGapless", "gapless-mode"), ("FdkBandwidth", "bandwidth"), ("FdkLowDelaySbr", "lowdelay-sbr"), ("FdkSbrRatio", "sbr-ratio"), ("FdkTransport", "transport-format")] { if !p.is_default(id) { s.push(" --$sw ${n(p, id)}") } }
+            if !p.on("FdkAfterburner") { s.push(" --afterburner 0") }
+            for (id, sw) in [("FdkCrc", "adts-crc-check"), ("FdkMoov", "moov-before-mdat"), ("FdkSbrDelay", "include-sbr-delay"), ("FdkHeader", "header-period")] { if p.on(id) { s.push(" --$sw") } }
+            "$s$custom --ignorelength -o $to -"
+        }
+        "opusenc" => {
+            let s = "${pipe_command(t, p, ff, gain, loud)}$exe ${match p.sel("OpusRate") { 1 => "--cvbr", 2 => "--hard-cbr", _ => "--vbr" }} --bitrate $kb"
+            match p.sel("OpusTune") { 1 => s.push(" --music"), 2 => s.push(" --speech"), _ => {} }
+            if !p.is_default("OpusComp") { s.push(" --comp ${n(p, "OpusComp")}") }
+            if !p.is_default("OpusFrame") { s.push(" --framesize ${p.option_text("OpusFrame")}") }
+            if !p.is_default("OpusLoss") { s.push(" --expect-loss ${n(p, "OpusLoss")}") }
+            if !p.on("OpusPhase") { s.push(" --no-phase-inv") }
+            if !p.is_default("OpusDelay") { s.push(" --max-delay ${n(p, "OpusDelay")}") }
+            "$s$custom - $to"
+        }
+        "qaac" => {
+            let s = "${pipe_command(t, p, ff, gain, loud)}$exe ${match p.sel("QaacMode") { 0 => "--tvbr ${rip.enc.round_even(p.num("Quality"))}", 1 => "--cvbr $kb", 2 => "--abr $kb", _ => "--cbr $kb" }}"
+            if p.on("QaacHE") && p.sel("QaacMode") > 0 { s.push(" --he") }
+            if p.on("Normalize") && gain == 0.0 { s.push(" --normalize") }
+            if !p.is_default("QaacQuality") { s.push(" --quality ${n(p, "QaacQuality")}") }
+            if !p.is_default("QaacLowpass") { s.push(" --lowpass ${n(p, "QaacLowpass")}") }
+            if p.on("QaacNoDither") { s.push(" --no-dither") }
+            if p.on("QaacNoDelay") { s.push(" --no-delay") }
+            "$s$custom - -o $to"
+        }
+        "eac3to" => {
+            let s = "$exe ${if t.stream >= 0 { "${t.stream + 2}: " } else { "" }}$file $to"
+            if p.on("CoreOnly") { return "$s -core -progressnumbers" }
+            match p.option_text("Codec") { "AAC" => s.push(" -quality=${rip.enc.fixed(std.num.clamp(p.num("Quality") / 5.0, 0.0, 1.0), 2)}"), "AC3" | "DTS" => s.push(" -$kb"), _ => {} }
+            if p.on("Normalize") { s.push(" -normalize") }
+            if p.on("EacDown16") { s.push(" -down16") }
+            if p.sel("SamplingRate") > 0 { s.push(" -resampleTo${p.option_text("SamplingRate")}") }
+            match p.sel("EacRate") { 1 => s.push(" -speedup"), 2 => s.push(" -slowdown"), _ => {} }
+            if t.delay != 0 { s.push(" ${if t.delay > 0 { "+" } else { "" }}${t.delay}ms") }
+            if t.gain != 0.0 { s.push(" ${if t.gain > 0.0 { "+" } else { "" }}${rip.enc.round_even(t.gain)}dB") }
+            match p.sel("Channels") { 3 => s.push(" -down6"), 2 => s.push(if p.sel("EacStereo") == 0 { " -downStereo" } else { " -downDpl" }), _ => {} }
+            "$s$custom -progressnumbers"
+        }
+        "deezy" => {
+            let codec = p.option_text("Codec")
+            let s = "$exe --no-progress-bars encode ${match codec { "AC3" => "dd", "AC4" => "ac4", _ => match p.sel("DeezyMode") { 1 => "ddp-bluray", 2 => "atmos", _ => "ddp" } }}"
+            if t.stream >= 0 { s.push(" --track-index=${t.stream}") }
+            s.push(" --bitrate=$kb")
+            if t.delay != 0 { s.push(" --delay=${t.delay}ms") }
+            if p.on("DeezyKeep") { s.push(" --keep-temp") }
+            if codec == "EAC3" && p.sel("DeezyMode") == 2 { s.push(" --atmos-mode ${if p.sel("DeezyAtmos") == 0 { "streaming" } else { "bluray" }}") }
+            else if codec != "AC4" && p.sel("Channels") > 0 { s.push(" --channels=${out_channels(t, p)}") }
+            if codec != "AC4" && !p.is_default("DeezyDrc") { s.push(" --drc-line-mode=${std.text.ascii_lower_str(p.option_text("DeezyDrc")).replace(" ", "_")}") }
+            "$s$custom --overwrite --output=$to $file"
+        }
+        _ => {
+            let s = "$exe -y -hide_banner"
+            if !p.is_default("ProbeSize") { s.push(" -probesize ${n(p, "ProbeSize")}M") }
+            if !p.is_default("AnalyzeDuration") { s.push(" -analyzeduration ${n(p, "AnalyzeDuration")}M") }
+            s.push(" -i $file${map_arg(t)} -vn -sn -map_metadata -1${ffmpeg_codec(t, p)}")
+            if !p.on("CoreOnly") { s.push("${filters(t, p, gain, loud)}${channel_args(t, p)}${rate_args(p)}") }
+            "$s$custom $to"
+        }
+    }
+}
+
+/// Copies one stream, or part of the timeline, without encoding.
+pub fn copy_command(t: rip.Track, ffmpeg: str, out: str) -> str {
+    "${rip.enc.esc(ffmpeg)} -y -hide_banner -i ${rip.enc.esc(t.file)}${map_arg(t)} -vn -sn -c:a copy ${rip.enc.esc(out)}"
+}

@@ -1,0 +1,44 @@
+/// Every switch the program writes has to be understood when it is pasted back.
+namespace rip.enc
+
+fn parent(e: Params, i: u64) -> str {
+    let best = ""
+    for d in e.defs { if d.kind == .Bool && d.id != e.defs[i].id && d.id.len() > 3 && e.defs[i].id.starts_with(d.id) && d.id.len() > best.len() { best = d.id.clone() } }
+    best
+}
+fn sorted_words(s: str) -> str { let w = words(s); w.sort(); std.text.join(w, " ") }
+
+test "a pasted command line gives the same command line" {
+    let bad: Vec<str> = []
+    for (id, _, _) in CATALOG {
+        // aomenc's switches depend on defaults that are always written.
+        if id == "command" || id == "copy" || id == "aom" { continue }
+        let base = open(id)
+        for i in 0..base.defs.len() {
+            let pid = base.defs[i].id.clone()
+            // Values that only make sense together with others.
+            let skip: Vec<str> = ["svtav1_essential SpeedLow", "svtav1_essential SpeedHigh", "rav1e Mode", "qsvenc Mode", "ffmpeg Codec", "ffmpeg Quality"]
+            if skip.contains("$id $pid") { continue }
+            let many = if base.defs[i].kind == .Opt { base.defs[i].options.len() } else { 1 }
+            for k in 0..many {
+                let e = open(id)
+                let up = parent(e, i)
+                if !up.is_empty() { e.set_on(up, true) }
+                match e.defs[i].kind {
+                    .Bool => { let v = e.on(pid); e.set_on(pid, !v) }
+                    .Opt => e.set_sel(pid, k.to_i64())
+                    .Num => { let v = e.num(pid) + e.defs[i].step; if v > e.defs[i].max { v = e.num(pid) - e.defs[i].step }; e.set_num(pid, v) }
+                    _ => continue
+                }
+                change(mut e, id, pid)
+                let line = e.item_args([])
+                if line.is_empty() { continue }
+                let back = open(id)
+                let unknown = import_line(mut back, id, line)
+                let again = back.item_args([])
+                if !unknown.is_empty() || sorted_words(again) != sorted_words(line) { bad.push("$id $pid $k: $line -> $again") }
+            }
+        }
+    }
+    std.test.assert_eq(std.text.join(bad, "\n"), "${bad.len()}", "0")
+}

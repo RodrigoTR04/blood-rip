@@ -1,0 +1,240 @@
+/// The project: everything StaxRip saves about one encode.
+namespace rip
+
+@derive(Copy, Eq, Show, std.Json) pub enum Engine { AviSynth, VapourSynth, FFmpeg }
+
+pub fn Engine.name(e: Engine) -> str { match e { .AviSynth => "AviSynth", .VapourSynth => "VapourSynth", .FFmpeg => "FFmpeg" } }
+
+/// One step of the filter script.
+@derive(std.Json, Eq, Show)
+pub struct Filter {
+    pub category: str
+    pub name: str
+    pub script: str
+    pub active: bool = true
+}
+
+/// A saved parameter value.
+@derive(std.Json, Eq, Show)
+pub struct Value { pub key: str, pub value: str }
+
+/// Frames `start..=end` of the source that are kept.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Range { pub start: u64, pub end: u64 }
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct Crop { pub left: u64 = 0, pub top: u64 = 0, pub right: u64 = 0, pub bottom: u64 = 0 }
+pub fn Crop.any(c: Crop) -> bool { c.left + c.top + c.right + c.bottom > 0 }
+
+@derive(std.Json, Eq, Show)
+pub struct Track {
+    /// Audio file, or the source itself together with `stream`.
+    pub file: str = ""
+    /// Position among the file's audio streams, or -1 for a plain audio file.
+    pub stream: i64 = -1
+    pub lang: str = "und"
+    pub title: str = ""
+    pub delay: i64 = 0
+    pub gain: f64 = 0.0
+    pub default: bool = false
+    pub forced: bool = false
+    pub commentary: bool = false
+    /// Facts about the source stream, used for bitrates and labels.
+    pub codec: str = ""
+    pub channels: u64 = 0
+    pub rate: u64 = 0
+    pub bits: u64 = 0
+    pub source_kbps: u64 = 0
+    /// Audio profile: `Copy`, `None`, `Command Line` or an encoder codec such as `Opus`.
+    pub profile: str = "Copy"
+    pub values: Vec<Value> = []
+    pub command: str = ""
+    /// Set once this job has produced the encoded file.
+    pub output: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Subtitle {
+    pub file: str
+    pub codec: str = ""
+    /// Position among the file's subtitle streams, or -1 for a plain subtitle file.
+    pub stream: i64 = -1
+    pub lang: str = "und"
+    pub title: str = ""
+    pub enabled: bool = true
+    pub default: bool = false
+    pub forced: bool = false
+    pub commentary: bool = false
+    pub hearing_impaired: bool = false
+    pub bytes: u64 = 0
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Muxer {
+    /// See [[rip.mux.NAMES]].
+    pub name: str = "MKV (mkvmerge)"
+    pub title: str = ""
+    pub video_title: str = ""
+    pub video_lang: str = "und"
+    pub chapters: str = ""
+    pub tags_file: str = ""
+    pub tags: Vec<Value> = []
+    pub cover: str = ""
+    pub timestamps: str = ""
+    pub attachments: Vec<str> = []
+    pub dar: str = ""
+    pub switches: str = ""
+    pub command: str = "\"%app_path:MP4Box%\" -nodrop -add \"%encoder_out_file%#video\" -add \"%audio_file1%\" -new \"%target_file%\""
+    pub command_ext: str = "mp4"
+}
+
+@derive(Copy, Eq, Show, std.Json) pub enum CompCheckAction { AdjustFileSize, AdjustImageSize, Nothing }
+
+/// Project options, with StaxRip's defaults.
+@derive(std.Json, Eq, Show)
+pub struct Options {
+    pub abort_on_frame_mismatch: bool = true
+    pub auto_crop: bool = true
+    pub auto_correct_crop: bool = true
+    pub output_mod: u64 = 2
+    pub output_mod_ignorable: bool = false
+    pub auto_resize_pixels: u64 = 0
+    pub adjust_height: bool = true
+    pub max_ar_error: f64 = 2.0
+    pub warn_ar_error: bool = true
+    pub warn_no_audio: bool = false
+    pub warn_identical_audio: bool = true
+    pub remind_crop: bool = false
+    pub remind_cut: bool = false
+    pub remind_filters: bool = false
+    pub remind_comp_check: bool = false
+    pub import_vui: bool = true
+    pub extract_hdr: bool = true
+    /// Blu-ray playlists shorter than this many seconds are hidden.
+    pub min_playlist: u64 = 300
+    pub preferred_audio: str = "eng und all"
+    pub preferred_subtitles: str = "eng und all"
+    /// Profile and number of the audio tracks taken from a new source.
+    pub audio_profile: str = "Copy"
+    pub audio_tracks: u64 = 2
+    pub take_chapters: bool = true
+    pub default_target_folder: str = ""
+    pub default_target_name: str = ""
+    pub delete_temp: bool = true
+    pub skip_video: bool = false
+    pub skip_audio: bool = false
+    pub thumbnails: bool = false
+    pub itu: bool = false
+    pub comp_check_percent: f64 = 5.0
+    pub comp_check_seconds: f64 = 2.0
+    pub comp_check_action: CompCheckAction = .AdjustFileSize
+    pub custom_source_par: str = ""
+    pub custom_source_dar: str = ""
+    pub custom_target_par: str = ""
+    pub custom_target_dar: str = ""
+    pub code_top: str = ""
+    pub code_bottom: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Project {
+    pub version: u64 = 1
+    pub template: str = ""
+    pub source: str = ""
+    /// An index of the source, such as a D2V file, that the script opens instead.
+    pub source_index: str = ""
+    pub sources: Vec<str> = []
+    pub media: rip.media.Media = rip.media.Media {}
+    pub anamorphic: bool = false
+    pub target: str = ""
+    pub temp_dir: str = ""
+    pub engine: Engine = .FFmpeg
+    pub filters: Vec<Filter> = []
+    pub crop: Crop = Crop {}
+    pub width: u64 = 1920
+    pub height: u64 = 1080
+    pub ranges: Vec<Range> = []
+    /// Target size in MiB and video bitrate in kbit/s; `fixed_bitrate` says which one is kept.
+    pub size: u64 = 5000
+    pub bitrate: u64 = 5000
+    pub fixed_bitrate: bool = true
+    pub compressibility: f64 = 0.0
+    /// What the filter script delivers.
+    pub out_frames: u64 = 0
+    pub out_fps_num: u64 = 0
+    pub out_fps_den: u64 = 1
+    pub out_bits: u64 = 8
+    pub script_error: str = ""
+    /// The encoder's id in [[rip.enc.CATALOG]] and its changed values.
+    pub encoder: str = "x265"
+    pub values: Vec<Value> = []
+    pub tracks: Vec<Track> = []
+    pub subtitles: Vec<Subtitle> = []
+    pub muxer: Muxer = Muxer {}
+    /// Dolby Vision and HDR10+ metadata taken from the source.
+    pub dv_file: str = ""
+    pub hdr10plus_file: str = ""
+    pub opts: Options = Options {}
+    /// Assistant tips the user has dismissed.
+    pub skipped: Vec<str> = []
+}
+
+/// Whether the subtitle is a series of pictures, as on DVDs and Blu-rays, instead of text.
+pub fn Subtitle.is_picture(s: Subtitle) -> bool {
+    let e = rip.files.ext(s.file)
+    s.codec == "hdmv_pgs_subtitle" || s.codec == "dvd_subtitle" || s.codec == "dvb_subtitle" || (s.stream < 0 && (e == "sup" || e == "idx" || e == "sub"))
+}
+
+pub fn Project.video(p: Project) -> rip.media.Stream { p.media.video() ?? rip.media.Stream {} }
+
+pub fn Project.find_filter(p: Project, category: str) -> Option<u64> {
+    for i in 0..p.filters.len() { if p.filters[i].category == category { return .Some(i) } }
+    .None
+}
+pub fn Project.filter_on(p: Project, category: str) -> bool {
+    match p.find_filter(category) { .Some(i) => p.filters[i].active, .None => false }
+}
+pub fn Project.filter_on_named(p: Project, category: str, name: str) -> bool {
+    match p.find_filter(category) { .Some(i) => p.filters[i].active && p.filters[i].name == name, .None => false }
+}
+
+/// Replaces the category's filter, or adds it after the source.
+pub fn Project.set_filter(mut p: Project, category: str, name: str, script: str) {
+    if p.find_filter(category) is .Some(i) {
+        p.filters[i] = Filter { category: category.clone(), name: name.clone(), script: script.clone() }
+        return
+    }
+    let rest: Vec<Filter> = []
+    for i in 0..p.filters.len() {
+        rest.push(p.filters[i].clone())
+        if i == 0 { rest.push(Filter { category: category.clone(), name: name.clone(), script: script.clone() }) }
+    }
+    if rest.is_empty() { rest.push(Filter { category: category.clone(), name: name.clone(), script: script.clone() }) }
+    p.filters = rest
+}
+
+/// The picture size after cropping.
+pub fn Project.cropped(p: Project) -> (u64, u64) {
+    let v = p.video()
+    if !p.filter_on("Crop") { return (v.width, v.height) }
+    let w = p.crop.left + p.crop.right
+    let h = p.crop.top + p.crop.bottom
+    (if w < v.width { v.width - w } else { 0 }, if h < v.height { v.height - h } else { 0 })
+}
+
+pub fn Project.out_fps(p: Project) -> f64 { if p.out_fps_den == 0 { 0.0 } else { p.out_fps_num.to_f64() / p.out_fps_den.to_f64() } }
+pub fn Project.out_seconds(p: Project) -> f64 { let f = p.out_fps(); if f == 0.0 { 0.0 } else { p.out_frames.to_f64() / f } }
+
+/// `name` in the temp folder, starting with the target's name.
+pub fn Project.temp(p: Project, suffix: str) -> str { rip.files.join(p.temp_dir, "${rip.files.base(p.target)}$suffix") }
+
+pub fn Project.tool_pairs(p: Project) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for v in p.values { out.push((v.key.clone(), v.value.clone())) }
+    out
+}
+pub fn values_of(pairs: Vec<(str, str)>) -> Vec<Value> {
+    let out: Vec<Value> = []
+    for (key, value) in pairs { out.push(Value { key: key.clone(), value: value.clone() }) }
+    out
+}

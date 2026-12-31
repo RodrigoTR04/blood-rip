@@ -1,0 +1,120 @@
+namespace rip
+
+fn film(w: u64, h: u64) -> Project {
+    let p = Project { source: "/a.mkv", target: "/b.mkv", width: w, height: h, out_frames: 25000, out_fps_num: 25, filters: rip.script.defaults(.FFmpeg) }
+    p.media.streams = [rip.media.Stream { kind: .Video, width: w, height: h, fps_num: 25, frames: 25000 }]
+    p
+}
+
+test "aspect ratios" {
+    let p = film(720, 576)
+    p.anamorphic = true
+    assert std.f64.abs(rip.calc.source_dar(p) - 16.0 / 9.0) < 0.01
+    assert rip.calc.needs_ar_flag(p)
+    assert rip.calc.sar_arg(p, "auto") == "--sar 64:45"
+    p.opts.itu = true
+    assert rip.calc.sar_arg(p, "auto") == "--sar 16:11"
+    let q = film(1920, 1080)
+    assert !rip.calc.needs_ar_flag(q) && rip.calc.sar_arg(q, "auto") == ""
+    assert rip.calc.parse_ratio("16/9") == .Some(rip.calc.Ratio { x: 16, y: 9 }) && rip.calc.parse_ratio("x").is_none()
+}
+test "cropping and resizing keep the shape" {
+    let p = film(1920, 1080)
+    rip.source.apply_crop(mut p, Crop { top: 140, bottom: 140 })
+    assert p.width == 1920 && p.height == 800 && p.filter_on("Crop")
+    let (w, h) = rip.calc.fit_pixels(p, 1280 * 534)
+    p.width = w
+    p.height = h
+    rip.source.turn_on(mut p, "Resize")
+    assert std.f64.abs(rip.calc.ar_error(p)) < 1.0
+}
+test "size and bitrate are each other's inverse" {
+    let p = film(1280, 720)
+    p.size = 700
+    p.bitrate = rip.calc.bitrate_for_size(p, "mkv")
+    assert p.bitrate > 5000 && p.bitrate < 6000
+    assert rip.calc.size_for_bitrate(p, "mkv") == 700
+}
+test "scripts" {
+    let p = film(1920, 1080)
+    p.ranges = [Range { start: 0, end: 9 }, Range { start: 20, end: 20 }]
+    assert rip.script.build(p) == "select='between(n,0,9)+between(n,20,20)',setpts=N/FRAME_RATE/TB"
+    p.engine = .VapourSynth
+    p.filters = rip.script.defaults(.VapourSynth)
+    let v = rip.script.build(p)
+    assert v.contains("core.ffms2.Source(r\"/a.mkv\")\nclip = clip[0:10] + clip[20:21]\nclip.set_output()")
+    p.engine = .AviSynth
+    p.filters = rip.script.defaults(.AviSynth)
+    assert rip.script.build(p).contains("Trim(0, 9) ++ Trim(20, -1)")
+}
+test "every built-in filter profile is read" {
+    assert rip.script.profiles(.AviSynth).len() > 100
+    assert rip.script.profiles(.VapourSynth).len() > 100
+    for e in [Engine.AviSynth, Engine.VapourSynth, Engine.FFmpeg] { for f in rip.script.profiles(e) { assert !f.category.is_empty() && !f.name.is_empty() } }
+}
+test "y4m headers" {
+    let .Some((w, h, n, d, bits)) = rip.script.parse_y4m("YUV4MPEG2 W640 H272 F24000:1001 Ip A1:1 C420p10 XYSCSS=420P10\n") else { assert false; return }
+    assert w == 640 && h == 272 && n == 24000 && d == 1001 && bits == 10
+    assert rip.script.parse_y4m("oops").is_none()
+}
+fn s(l: str) -> str { match rip.runner.percent_of(l, 200, 100.0) { .Some(v) => rip.enc.fixed(v, 1), .None => "-" } }
+test "progress" {
+    std.test.assert_eq("x265", s("[45.5%] 91/200 frames, 12.3 fps, 100 kb/s"), "45.5")
+    std.test.assert_eq("ffmpeg", s("frame=   50 fps= 25 q=28.0 size=1kB time=00:00:02.00"), "25.0")
+    std.test.assert_eq("audio", s("size=  1kB time=00:00:50.00 bitrate=1"), "50.0")
+    std.test.assert_eq("plain", s("x265 [info]: HEVC encoder"), "-")
+}
+test "chapters move with cuts" {
+    let l: Vec<rip.media.Chapter> = [rip.media.Chapter { start: 0.0, end: 10.0, title: "a" }, rip.media.Chapter { start: 10.0, end: 20.0, title: "b" }]
+    let c = rip.mux.cut_chapters(l, [Range { start: 200, end: 299 }], 20.0)
+    assert c.len() == 1 && c[0].title == "b" && c[0].start == 0.0
+    assert rip.mux.chapters_text(l, false).contains("CHAPTER02=00:00:10.000\nCHAPTER02NAME=b")
+}
+test "subtitles move with cuts" {
+    let s = "1\n00:00:01,000 --> 00:00:03,000\nHello\nthere\n\n2\n00:00:05,000 --> 00:00:07,000\n42\n\n3\n00:00:20,000 --> 00:00:21,000\nGone\n"
+    let c = rip.subtitle.cut_srt(s, [Range { start: 25, end: 74 }, Range { start: 125, end: 174 }], 25.0)
+    std.test.assert_eq("cut", c, "1\n00:00:00,000 --> 00:00:02,000\nHello\nthere\n\n2\n00:00:02,000 --> 00:00:04,000\n42\n\n")
+}
+test "stream preference" {
+    let l: Vec<rip.media.Stream> = [rip.media.Stream { index: 1, lang: "deu" }, rip.media.Stream { index: 2, lang: "eng" }, rip.media.Stream { index: 3, lang: "fra" }]
+    let a = rip.source.preferred(l, "en all")
+    assert a.len() == 3 && a[0].index == 2
+    assert rip.source.preferred(l, "ger").len() == 1 && rip.source.preferred(l, "none").is_empty()
+}
+test "projects survive saving" {
+    let p = film(1920, 1080)
+    p.tracks = [Track { file: "/a.mkv", stream: 1, profile: "Opus", gain: -1.5, values: [Value { key: "Bitrate", value: "128" }] }]
+    p.muxer.tags = [Value { key: "A", value: "ü \"q\"" }]
+    provide { std.sys.MemFs } {
+        rip.store.save_project("/x/p.brip", p)?
+        assert rip.store.load_project("/x/p.brip")? == p
+        std.sys.write_text("/x/bad.brip", "{")?
+        assert (try rip.store.load_project("/x/bad.brip")).is_err()
+    }
+}
+test "the assistant blocks what can't work" {
+    let p = film(1920, 1080)
+    p.target = p.source.clone()
+    p.encoder = "ffmpeg"
+    p.muxer.name = "ffmpeg | MKV"
+    let t = rip.tools.Tools { found: [Value { key: "ffmpeg", value: "ffmpeg" }, Value { key: "ffprobe", value: "x" }, Value { key: "bash", value: "x" }] }
+    assert rip.assistant.blocked(rip.assistant.check(p, rip.source.params(p), t, false))
+    p.target = "/b.mkv"
+    p.tracks = [Track { file: "/a.mkv", stream: 0, codec: "aac" }]
+    assert !rip.assistant.blocked(rip.assistant.check(p, rip.source.params(p), t, false))
+    let l = rip.assistant.check(p, rip.source.params(p), t, true)
+    assert l.len() == 1
+    p.skipped = ["Target exists"]
+    assert rip.assistant.check(p, rip.source.params(p), t, true).is_empty()
+    p.height = 1079
+    assert rip.assistant.blocked(rip.assistant.check(p, rip.source.params(p), t, false))
+}
+test "audio commands" {
+    let tools = rip.tools.Tools {}
+    let t = Track { file: "/a b.mkv", stream: 1, profile: "Opus", channels: 6, delay: -40, gain: 2.0 }
+    let e = rip.audio.params_of(t)
+    let c = rip.audio.command(t, e, tools, 1.5, rip.audio.Loudness {}, "/o.opus")
+    std.test.assert_eq("opus", c, "ffmpeg -y -hide_banner -i \"/a b.mkv\" -map 0:a:1 -vn -sn -map_metadata -1 -c:a libopus -b:a 256k -af \"atrim=start=0.040,asetpts=PTS-STARTPTS,volume=3.5dB\" -ac 6 /o.opus")
+    let (g, _) = rip.audio.parse_analysis("[Parsed_volumedetect_0 @ 0x1] max_volume: -13.4 dB\n")
+    assert g == 13.4
+}

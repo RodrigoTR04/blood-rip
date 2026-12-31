@@ -1,0 +1,197 @@
+/// Reading command lines and HDR metadata into encoder parameters.
+namespace rip.enc
+
+/// Splits a command line into words, honouring quotes and backslashes.
+pub fn words(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    let open = false
+    let q: u8 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let c = line.byte(i)
+        if q != 0 {
+            if c == q { q = 0 }
+            else if c == '\\' && q == '"' && i + 1 < line.len() && (line.byte(i + 1) == '"' || line.byte(i + 1) == '\\') { i += 1; cur.push_byte(line.byte(i)) }
+            else { cur.push_byte(c) }
+        } else if c == '"' || c == '\'' { q = c; open = true }
+        else if c == ' ' || c == '\t' || c == '\n' {
+            if open || cur.len() > 0 { out.push(cur.to_str() ?? "") }
+            cur.clear()
+            open = false
+        } else { cur.push_byte(c) }
+        i += 1
+    }
+    if open || cur.len() > 0 { out.push(cur.to_str() ?? "") }
+    out
+}
+
+/// Values can start with a minus too, as in `-1:-2`.
+fn is_switch(w: str) -> bool { w.len() > 1 && w.starts_with("-") && !(w.byte(1) >= '0' && w.byte(1) <= '9') && w.byte(1) != '.' }
+
+/// Applies a command line. Returns the switches this encoder doesn't have.
+pub fn import_line(mut p: Params, id: str, line: str) -> Vec<str> {
+    let w: Vec<str> = []
+    for x in words(line) {
+        // `--key=value` counts as two words.
+        let cut = x.find("=") ?? 0
+        if x.starts_with("--") && cut > 0 { w.push(x[0..cut].clone()); w.push(x[cut + 1..x.len()].clone()) } else { w.push(x.clone()) }
+    }
+    let unknown: Vec<str> = []
+    // Presets change many values, so they go before the switches that refine them.
+    for first in [true, false] {
+        for i in 0..w.len() {
+            if !is_switch(w[i]) { continue }
+            let base = w[i] == "--preset" || w[i] == "--tune" || w[i] == "--profile"
+            if base != first { continue }
+            let arg = if i + 1 < w.len() && !is_switch(w[i + 1]) { w[i + 1].clone() } else { "" }
+            if !apply(mut p, id, w[i], arg) { unknown.push(w[i].clone()) }
+        }
+    }
+    unknown
+}
+
+/// `--crf`, `--qp` and `--bitrate` also choose the rate control mode they belong to.
+fn choose_mode(mut p: Params, id: str, sw: str) {
+    match id {
+        "x264" | "x265" => match sw { "--crf" => p.set_sel("Mode", 2), "--qp" => p.set_sel("Mode", 1), "--bitrate" => if quality_mode(p, id) { p.set_sel("Mode", 0) }, _ => {} }
+        "vvenc" => match sw { "--QP" => p.set_sel("Mode", 1), "--TargetBitrate" => if quality_mode(p, id) { p.set_sel("Mode", 0) }, _ => {} }
+        _ => if is_svt(id) { match sw { "--crf" | "--qp" => p.set_sel("RateControlMode", 0), "--tbr" => if quality_mode(p, id) { p.set_sel("RateControlMode", 1) }, _ => {} } }
+    }
+}
+
+/// The Intel and AMD encoders name the rate mode in the switch itself: `--cqp 20:22:24`, `--vbr 5000`.
+fn rate_switch(mut p: Params, id: str, sw: str, arg: str) -> bool {
+    let mode: Option<i64> = .None
+    if id == "vceenc" { mode = match sw { "--cqp" => .Some(0), "--cbr" => .Some(1), "--cbrhq" => .Some(2), "--vbr" => .Some(3), "--vbrhq" => .Some(4), "--qvbr" => .Some(5), _ => .None } }
+    else {
+        let i = p.at("Mode")
+        for k in 0..p.defs[i].options.len() { let v = if p.defs[i].values.is_empty() { squash(p.defs[i].options[k]) } else { p.defs[i].values[k].clone() }; if sw == "--$v" { mode = .Some(k.to_i64()) } }
+    }
+    let .Some(m) = mode else { return false }
+    let q = arg.split(":")
+    if !is_int(q[0]) { return false }
+    p.set_sel("Mode", m)
+    if sw == "--cqp" {
+        let one = if id == "vceenc" && p.sel("Codec") == 2 { "AV1" } else { "" }
+        p.set_on("QPAdvanced", q.len() == 3)
+        if q.len() == 3 { for (n, k) in [("QPI", 0u64), ("QPP", 1u64), ("QPB", 2u64)] { p.set_num("$n$one", to_int(q[k]).to_f64()) } } else { p.set_num("QP$one", to_int(q[0]).to_f64()) }
+    } else if sw == "--icq" || sw == "--la-icq" { p.set_num("Quality", to_int(q[0]).to_f64()) }
+    else { p.set_num("Bitrate", to_int(q[0]).to_f64()) }
+    true
+}
+
+/// Whether a switch sets this parameter: its own, or one that stands for a value, as `--no-adapt-transform` does.
+fn answers(d: Param, sw: str) -> bool { d.all_switches().contains(sw) || (d.kind == .Opt && d.values.contains(sw)) }
+
+fn apply(mut p: Params, id: str, sw: str, arg: str) -> bool {
+    choose_mode(mut p, id, sw)
+    if (id == "qsvenc" || id == "vceenc") && rate_switch(mut p, id, sw, arg) { return true }
+    // Several parameters can share a switch; the ones that apply to the current settings are meant.
+    let only_visible = false
+    // A filter with a reader of its own reads the whole list, also for the parameters it is made of.
+    let reader = false
+    for d in p.defs { if answers(d, sw) { if p.visible(d.id) { only_visible = true }; if d.import is .Some(_) && (sw.starts_with("--vpp-") || sw == "--partitions" || sw == "-A") { reader = true } } }
+    let hit = false
+    for i in 0..p.defs.len() {
+        if !answers(p.defs[i], sw) || (reader && p.defs[i].import is .None) || (!reader && only_visible && !p.visible(p.defs[i].id)) { continue }
+        let pid = p.defs[i].id.clone()
+        if p.defs[i].import is .Some(f) { f(mut p, sw, arg); change(mut p, id, pid); hit = true; continue }
+        let ok = match p.defs[i].kind {
+            .Bool => { p.set_on(pid, if p.defs[i].no_switch == sw { false } else if p.defs[i].int_value { arg != "0" } else { true }); true }
+            .Opt => if arg.is_empty() { pick_switch(mut p, pid, sw) } else { set_spelled(mut p, pid, arg) }
+            .Num | .Str => !arg.is_empty() && set_spelled(mut p, pid, arg)
+            .Line => false
+        }
+        if ok { change(mut p, id, pid); hit = true }
+    }
+    hit
+}
+
+/// Options such as `--tff` / `--bff`, where the switch itself is the value.
+fn pick_switch(mut p: Params, pid: str, sw: str) -> bool {
+    let i = p.at(pid)
+    for k in 0..p.defs[i].values.len() { if p.defs[i].values[k] == sw { p.set_sel(pid, k.to_i64()); return true } }
+    false
+}
+
+/// Takes the source's colours and HDR metadata over. HDR needs 10 bits, which the hardware encoders
+/// have for H.265 and AV1 but hardly ever for H.264, so H.265 replaces that.
+pub fn take_colours(mut p: Params, id: str, v: rip.media.Stream) {
+    if is_rigaya(id) && (v.transfer == "smpte2084" || v.transfer == "arib-std-b67" || v.dv_profile > 0) && p.value_text("Codec") == "h264" { let _ = import_line(mut p, id, "--codec hevc") }
+    let _ = import_line(mut p, id, metadata_line(id, v))
+}
+
+/// The switches that carry the source's colour and HDR metadata over to the encoder.
+pub fn metadata_line(id: str, v: rip.media.Stream) -> str {
+    let s = ""
+    let hdr = v.transfer == "smpte2084"
+    if is_svt(id) {
+        match v.primaries { "bt2020" => s.push(" --color-primaries 9"), "bt709" => s.push(" --color-primaries 1"), _ => {} }
+        match v.transfer { "smpte2084" => s.push(" --transfer-characteristics 16"), "bt709" => s.push(" --transfer-characteristics 1"), "arib-std-b67" => s.push(" --transfer-characteristics 18"), _ => {} }
+        match v.matrix { "bt2020nc" => s.push(" --matrix-coefficients 9"), "bt709" => s.push(" --matrix-coefficients 1"), _ => {} }
+        match v.range { "tv" => s.push(" --color-range 0"), "pc" => s.push(" --color-range 1"), _ => {} }
+        if hdr && !v.mastering.is_empty() { s.push(" --mastering-display \"${svt_mastering(v.mastering)}\"") }
+        if v.max_cll > 0 || v.max_fall > 0 { s.push(" --content-light \"${v.max_cll},${v.max_fall}\"") }
+        return s
+    }
+    if id == "aom" || id == "rav1e" {
+        let (prim, trans, matrix) = if id == "aom" { ("--color-primaries", "--transfer-characteristics", "--matrix-coefficients") } else { ("--primaries", "--transfer", "--matrix") }
+        match v.primaries { "bt2020" | "bt709" => s.push(" $prim ${v.primaries}"), _ => {} }
+        match v.transfer { "smpte2084" | "bt709" => s.push(" $trans ${v.transfer}"), "arib-std-b67" => s.push(" $trans hlg"), _ => {} }
+        match v.matrix { "bt2020nc" => s.push(" $matrix bt2020ncl"), "bt709" => s.push(" $matrix bt709"), _ => {} }
+        if id == "aom" { return s }
+        match v.range { "tv" => s.push(" --range limited"), "pc" => s.push(" --range full"), _ => {} }
+        if hdr && !v.mastering.is_empty() { s.push(" --mastering-display \"${svt_mastering(v.mastering)}\"") }
+        if v.max_cll > 0 || v.max_fall > 0 { s.push(" --content-light \"${v.max_cll},${v.max_fall}\"") }
+        return s
+    }
+    if id != "x264" && id != "x265" && !is_rigaya(id) { return "" }
+    match v.primaries { "bt2020" | "bt709" => s.push(" --colorprim ${v.primaries}"), _ => {} }
+    match v.transfer { "smpte2084" | "bt709" | "arib-std-b67" => s.push(" --transfer ${v.transfer}"), _ => {} }
+    match v.matrix { "bt2020nc" | "bt709" => s.push(" --colormatrix ${v.matrix}"), _ => {} }
+    match v.range { "tv" => s.push(if id == "x264" { " --range tv" } else { " --range limited" }), "pc" => s.push(if id == "x264" { " --range pc" } else { " --range full" }), _ => {} }
+    match v.chroma_loc { "center" => s.push(" --chromaloc 1"), "topleft" => s.push(" --chromaloc 2"), _ => {} }
+    if hdr && !v.mastering.is_empty() {
+        s.push(" --output-depth 10 --master-display \"${v.mastering}\"")
+        if id == "x265" { s.push(" --hdr10 --repeat-headers --hrd --aud") }
+    }
+    if id != "x264" && (v.max_cll > 0 || v.max_fall > 0) { s.push(" --max-cll \"${v.max_cll},${v.max_fall}\"") }
+    s
+}
+
+const PRIMARIES: [(str, u64); 7] = [("bt709", 1), ("bt470m", 4), ("bt470bg", 5), ("smpte170m", 6), ("smpte240m", 7), ("film", 8), ("bt2020", 9)]
+const TRANSFER: [(str, u64); 16] = [("bt709", 1), ("bt470m", 4), ("bt470bg", 5), ("smpte170m", 6), ("smpte240m", 7), ("linear", 8), ("log100", 9), ("log316", 10), ("iec61966-2-4", 11), ("bt1361e", 12), ("iec61966-2-1", 13), ("bt2020-10", 14), ("bt2020-12", 15), ("smpte2084", 16), ("smpte428", 17), ("arib-std-b67", 18)]
+const MATRIX: [(str, u64); 9] = [("gbr", 0), ("bt709", 1), ("fcc", 4), ("bt470bg", 5), ("smpte170m", 6), ("smpte240m", 7), ("ycgco", 8), ("bt2020nc", 9), ("bt2020c", 10)]
+
+/// VCEEncC leaves the colours out of the stream when it encodes through VA-API. These are the options
+/// for ffmpeg's `h264_metadata` and `hevc_metadata` filters that write them; empty when nothing is set.
+pub fn colour_tags(p: Params) -> str {
+    let out: Vec<str> = []
+    let name = p.value_text("ColorPrim")
+    for (n, k) in PRIMARIES { if n == name { out.push("colour_primaries=$k") } }
+    name = p.value_text("Transfer")
+    for (n, k) in TRANSFER { if n == name { out.push("transfer_characteristics=$k") } }
+    name = p.value_text("ColorMatrix")
+    for (n, k) in MATRIX { if n == name { out.push("matrix_coefficients=$k") } }
+    if p.value_text("ColorRange") == "full" { out.push("video_full_range_flag=1") }
+    std.text.join(out, ":")
+}
+
+/// SVT-AV1 wants real numbers where x265 wants multiples of 0.00002 and 0.0001.
+fn svt_mastering(m: str) -> str {
+    let out = ""
+    let num = ""
+    let lum = false
+    for i in 0..m.len() {
+        let c = m.byte(i)
+        if c >= '0' && c <= '9' { num.push_byte(c); continue }
+        if !num.is_empty() {
+            out.push(fmt((std.num.parse_f64(num) ?? 0.0) / (if lum { 10000.0 } else { 50000.0 })))
+            num = ""
+        }
+        if c == 'L' { lum = true }
+        out.push_byte(c)
+    }
+    out
+}

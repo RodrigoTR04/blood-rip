@@ -1,0 +1,264 @@
+namespace rip.enc
+
+fn tools() -> rip.tools.Tools {
+    let t = rip.tools.Tools {}
+    for (n, _, _) in rip.tools.CATALOG { t.found.push(rip.Value { key: n.clone(), value: n.clone() }) }
+    t
+}
+fn project(engine: rip.Engine) -> rip.Project {
+    let p = rip.Project { engine, source: "/v/in.mkv", target: "/v/out.mkv", temp_dir: "/v/t", width: 1920, height: 1080, out_frames: 1000, out_fps_num: 25 }
+    p.media.streams = [rip.media.Stream { kind: .Video, width: 1920, height: 1080, fps_num: 25, frames: 1000 }]
+    p.filters = rip.script.defaults(engine)
+    p
+}
+fn cmd(p: rip.Project, e: Params, id: str, pass: u64, chunk: Option<Chunk>) -> str {
+    command(e, id, Request { project: p.clone(), tools: tools(), script_path: "/v/t/out.vpy", pass, chunk: chunk.clone(), out: "/v/t/out_out.x" })
+}
+const FEED: str = "ffmpeg -loglevel error -hide_banner -i /v/in.mkv -map 0:v:0 -f yuv4mpegpipe -strict -1 - | "
+
+test "x264 at its defaults" {
+    std.test.assert_eq("cmd", cmd(project(.FFmpeg), open("x264"), "x264", 1, .None), "${FEED}x264 --crf 20 --demuxer y4m --frames 1000 --output /v/t/out_out.x -")
+}
+test "a preset only shows up as the preset" {
+    // The values it stands for must not be repeated as switches.
+    let e = open("x264")
+    e.set_sel("Preset", 8)
+    change(mut e, "x264", "Preset")
+    std.test.assert_eq("items", e.item_args([]), "--preset veryslow")
+    let f = open("x265")
+    f.set_sel("Preset", 6)
+    change(mut f, "x265", "Preset")
+    assert f.item_args([]).starts_with("--preset slow")
+}
+test "x265 two pass" {
+    let e = open("x265")
+    e.set_sel("Mode", 3)
+    let p = project(.VapourSynth)
+    p.bitrate = 4321
+    let one = cmd(p, e, "x265", 1, .None)
+    let two = cmd(p, e, "x265", 2, .None)
+    assert passes(e, "x265") == [1, 2]
+    assert one.starts_with("vspipe /v/t/out.vpy - --container y4m | x265 --pass 1 --bitrate 5000")
+    assert one.contains("--output /dev/null") && two.contains("--output /v/t/out_out.x")
+    assert two.contains("--pass 2") && two.contains("--bitrate 4321") && two.contains("--stats /v/t/out_out.stats")
+}
+test "three passes run 1, 3, 2" {
+    let e = open("x264")
+    e.set_sel("Mode", 4)
+    assert passes(e, "x264") == [1, 3, 2]
+}
+test "chunks cover every frame once" {
+    let e = open("x264")
+    e.set_num("Chunks", 3.0)
+    let c = split(e, 1000)
+    assert c.len() == 3 && c[0].first == 0 && c[2].last == 999
+    for i in 1..3 { assert c[i].first == c[i - 1].last + 1 }
+    let s = cmd(project(.FFmpeg), e, "x264", 1, .Some(c[1].clone()))
+    assert s.contains("trim=start_frame=333:end_frame=666") && s.contains("--frames 333") && s.contains("out_out_chunk2.x")
+}
+test "more chunks than frames" { let e = open("x264"); e.set_num("Chunks", 100.0); assert split(e, 5).len() == 5 }
+test "frame limits" {
+    let e = open("x264")
+    assert encoded_frames(e, 1000) == 1000
+    e.set_num("Seek", 900.0)
+    e.set_num("Frames", 500.0)
+    assert encoded_frames(e, 1000) == 100
+}
+test "aomenc joins values with =" {
+    let s = cmd(project(.FFmpeg), open("aom"), "aom", 1, .None)
+    assert s.contains("aomenc --passes=") && s.contains("--limit=1000") && !s.contains("--limit 1000")
+}
+test "rate modes of the Intel and AMD encoders" {
+    for id in ["qsvenc", "vceenc"] {
+        let e = open(id)
+        assert import_line(mut e, id, "--cqp 20:22:24").is_empty()
+        assert cmd(project(.FFmpeg), e, id, 1, .None).contains(" --cqp 20:22:24")
+        assert import_line(mut e, id, "--vbr 3000").is_empty() && import_line(mut e, id, "--cqp 21").is_empty()
+        assert cmd(project(.FFmpeg), e, id, 1, .None).contains(" --cqp 21 ")
+    }
+}
+test "hardware encoders get scripts through a pipe" {
+    for id in ["nvenc", "qsvenc", "vceenc"] {
+        assert cmd(project(.VapourSynth), open(id), id, 1, .None).starts_with("vspipe /v/t/out.vpy")
+        assert cmd(project(.FFmpeg), open(id), id, 1, .None).contains("--y4m") && cmd(project(.FFmpeg), open(id), id, 1, .None).contains(" -i - ")
+    }
+}
+test "every encoder gives a command for every pass" {
+    for (id, _, tool) in CATALOG {
+        let e = open(id)
+        for pass in passes(e, id) { assert cmd(project(.FFmpeg), e, id, pass, .None).len() > 10 }
+    }
+}
+test "saved parameters survive for every encoder" {
+    for (id, _, _) in CATALOG {
+        let e = open(id)
+        for i in 0..e.defs.len() {
+            let pid = e.defs[i].id.clone()
+            match e.defs[i].kind {
+                .Bool => { let v = e.on(pid); e.set_on(pid, !v) }
+                .Opt => if e.defs[i].options.len() > 1 { let v = e.sel(pid); e.set_sel(pid, if v == 0 { 1 } else { 0 }) }
+                .Str => e.set_str(pid, "x")
+                _ => {}
+            }
+        }
+        let f = open(id)
+        assert f.restore(e.saved()).is_empty()
+        for d in e.defs { std.test.assert_eq("$id ${d.id}", "${f.num(d.id)} ${f.str(d.id)}", "${e.num(d.id)} ${e.str(d.id)}") }
+    }
+}
+test "keys are unique, or saving would mix parameters up" {
+    for (id, _, _) in CATALOG {
+        let seen: Set<str> = Set.new()
+        for d in open(id).defs { if d.kind != .Line { std.test.assert_eq("$id ${d.id}", "${seen.insert(d.key.clone())}", "true") } }
+    }
+}
+test "importing reads presets before what refines them" {
+    let e = open("x264")
+    let bad = import_line(mut e, "x264", "--ref 7 --preset veryslow --deblock -1:-2 --no-cabac --nope 3 --tff --zones \"0,9,q=2\"")
+    std.test.assert_eq("bad", std.text.join(bad, " "), "--nope")
+    assert e.num("Ref") == 7.0 && e.sel("Preset") == 8 && e.num("DeblockB") == -2.0 && !e.on("Cabac")
+    let s = e.item_args([])
+    assert s.contains("--ref 7") && s.contains("--deblock -1:-2") && s.contains("--no-cabac") && s.contains("--tff") && s.contains("--zones 0,9,q=2")
+}
+test "importing a rate also picks its mode" {
+    let p = project(.FFmpeg)
+    p.encoder = "x264"
+    assert rip.source.import(mut p, "--bitrate 1000").is_empty()
+    assert p.bitrate == 1000 && cmd(p, rip.source.params(p), "x264", 1, .None).contains("--bitrate 1000")
+    let _ = rip.source.import(mut p, "--crf 18")
+    assert cmd(p, rip.source.params(p), "x264", 1, .None).contains("--crf 18")
+    p.encoder = "svtav1"
+    p.values = []
+    assert rip.source.import(mut p, "--tbr 900").is_empty()
+    assert cmd(p, rip.source.params(p), "svtav1", 1, .None).contains("--tbr 900")
+}
+test "filter lists are read back" {
+    let e = open("nvenc")
+    let bad = import_line(mut e, "nvenc", "--vpp-knn radius=5,strength=0.2 --cqp 20:22:24 --max-cll \"1000,400\"")
+    assert e.on("Knn") && e.num("KnnRadius") == 5.0 && e.num("MaxCLL") == 1000.0
+    assert e.item_args([]).contains("--vpp-knn radius=5,strength=0.2")
+}
+test "HDR metadata" {
+    let v = rip.media.Stream { kind: .Video, primaries: "bt2020", transfer: "smpte2084", matrix: "bt2020nc", range: "tv", mastering: "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,50)", max_cll: 1000, max_fall: 400 }
+    let e = open("x265")
+    assert import_line(mut e, "x265", metadata_line("x265", v)).is_empty()
+    let s = e.item_args([])
+    for w in ["--colorprim bt2020", "--transfer smpte2084", "--colormatrix bt2020nc", "--max-cll \"1000,400\"", "--output-depth 10", "L(10000000,50)"] { std.test.assert_eq(w, "${s.contains(w)}", "true") }
+    assert metadata_line("svtav1", v).contains("G(0.17,0.797)B(0.131,0.046)R(0.708,0.292)WP(0.3127,0.329)L(1000,0.005)")
+}
+test "macros in values can't break out of the shell" {
+    let p = project(.FFmpeg)
+    p.source = "/v/$$(rm x) \"a\".mkv"
+    let env = rip.macros.Env { project: p, tools: tools() }
+    std.test.assert_eq("bare", rip.macros.expand(env, "x %source_file%", .Shell), "x \"/v/\\$$(rm x) \\\"a\\\".mkv\"")
+    std.test.assert_eq("quoted", rip.macros.expand(env, "x \"%source_file%\"", .Shell), "x \"/v/\\$$(rm x) \\\"a\\\".mkv\"")
+    std.test.assert_eq("unknown", rip.macros.expand(env, "100% %nope% %source_ext%", .Plain), "100% %nope% mkv")
+}
+test "ffmpeg is told that a script is AviSynth" {
+    let e = open("x264")
+    e.set_sel("PipingToolAVS", 4)
+    assert cmd(project(.AviSynth), e, "x264", 1, .None).contains(" -f avisynth -i ")
+}
+test "rav1e gets the project's bitrate" {
+    let e = open("rav1e")
+    e.set_sel("Mode", 1)
+    e.set_sel("Passes", 1)
+    let p = project(.FFmpeg)
+    p.bitrate = 700
+    assert cmd(p, e, "rav1e", 1, .None).contains("--bitrate 700") && cmd(p, e, "rav1e", 2, .None).contains("--second-pass")
+}
+test "Dolby Vision profiles set the matching colours" {
+    for id in ["vceenc", "qsvenc"] {
+        for (profile, transfer) in [("8.1", "smpte2084"), ("8.4", "arib-std-b67")] {
+            let e = open(id)
+            assert import_line(mut e, id, "--codec hevc --dolby-vision-profile $profile").is_empty()
+            let s = e.item_args([])
+            for w in ["--colormatrix bt2020nc", "--colorprim bt2020", "--transfer $transfer"] { std.test.assert_eq("$id $profile $w", "${s.contains(w)}", "true") }
+            assert !s.contains("--colormatrix auto")
+        }
+    }
+}
+test "AOMEnc, rav1e and VVenC keep the colours" {
+    let v = rip.media.Stream { kind: .Video, width: 1920, height: 1080, fps_num: 25, frames: 1000, primaries: "bt2020", transfer: "smpte2084", matrix: "bt2020nc", range: "tv", mastering: "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,50)", max_cll: 1000, max_fall: 400 }
+    for (id, want) in [("aom", "--color-primaries=bt2020 --transfer-characteristics=smpte2084 --matrix-coefficients=bt2020ncl"), ("rav1e", "--primaries bt2020 --transfer smpte2084 --matrix bt2020ncl --content-light")] {
+        let e = open(id)
+        assert import_line(mut e, id, metadata_line(id, v)).is_empty()
+        let s = e.item_args([])
+        for w in want.split(" ") { std.test.assert_eq("$id $w in $s", "${s.contains(w)}", "true") }
+    }
+    let p = project(.FFmpeg)
+    p.media.streams = [v.clone()]
+    let s = cmd(p, open("vvenc"), "vvenc", 1, .None)
+    assert s.contains("--TransferCharacteristics smpte2084") && s.contains("--MasteringDisplayColourVolume 8500,39850,6550,2300,35400,14600,15635,16450,10000000,50 --MaxContentLightLevel 1000,400")
+}
+test "the AMD encoder's colours are written afterwards" {
+    let e = open("vceenc")
+    std.test.assert_eq("none", colour_tags(e), "")
+    let _ = import_line(mut e, "vceenc", "--colorprim bt2020 --transfer smpte2084 --colormatrix bt2020nc")
+    std.test.assert_eq("hdr", colour_tags(e), "colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9")
+}
+test "changing the encoder keeps Dolby Vision and finds a container" {
+    let p = project(.FFmpeg)
+    p.dv_file = "/v/t/a.rpu"
+    p.muxer.name = "MKV (mkvmerge)"
+    rip.source.use_encoder(mut p, "x265")
+    let e = rip.source.params(p)
+    assert e.str("DolbyVisionRpu") == "/v/t/a.rpu" && e.num("VbvBufSize") == 50000.0 && e.num("VbvMaxRate") == 50000.0
+    assert p.muxer.name == "MKV (mkvmerge)"
+    rip.source.use_encoder(mut p, "vvenc")
+    std.test.assert_eq("mkv", p.muxer.name, "ffmpeg | MKV")
+    std.test.assert_eq("webm", rip.mux.fitting("WebM (mkvmerge)", "vvc"), "MP4 (mp4box)")
+    let (c, f) = rip.mux.add_times(p, tools(), ["/v/a.vvc"])
+    std.test.assert_eq("times", c, "MP4Box -fps 25/1 -add /v/a.vvc -new $f")
+}
+test "hardware encoders take HDR and Dolby Vision sources" {
+    let v = rip.media.Stream { kind: .Video, width: 1920, height: 1080, fps_num: 25, frames: 1000, bits: 10, dv_profile: 8, primaries: "bt2020", transfer: "smpte2084", matrix: "bt2020nc", range: "tv", mastering: "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,50)", max_cll: 1000, max_fall: 400 }
+    for (id, _, _) in CATALOG {
+        let p = project(.FFmpeg)
+        p.media.streams = [v.clone()]
+        p.dv_file = "/v/t/a.rpu"
+        p.hdr10plus_file = "/v/t/a.json"
+        rip.source.use_encoder(mut p, id)
+        let e = rip.source.params(p)
+        if id != "command" { assert cmd(p, e, id, 1, .None).len() > 10 }
+        for t in rip.assistant.check(p, e, tools(), false) { assert t.title != "Dolby Vision" }
+        if !is_rigaya(id) { continue }
+        let s = cmd(p, e, id, 1, .None)
+        for w in ["--output-depth 10", "--dolby-vision-rpu /v/t/a.rpu", "--dhdr10-info /v/t/a.json", "--colormatrix bt2020nc", "--transfer smpte2084"] { std.test.assert_eq("$id $w", "${s.contains(w)}", "true") }
+        let _ = import_line(mut e, id, "--codec h264")
+        assert !cmd(p, e, id, 1, .None).contains("--output-depth 10")
+    }
+}
+test "ffmpeg encodes with NVENC" {
+    let p = project(.FFmpeg)
+    p.media.streams[0].bits = 10
+    let e = open("ffmpeg")
+    assert import_line(mut e, "ffmpeg", "-c:v h264_nvenc -preset p7 -rc vbr").is_empty()
+    let s = cmd(p, e, "ffmpeg", 1, .None)
+    assert s.contains("-preset p7") && s.contains("-rc vbr") && s.contains("-pix_fmt nv12")
+    e.set_sel("Decoder", 4)
+    s = cmd(p, e, "ffmpeg", 1, .None)
+    assert s.contains("-hwaccel_output_format cuda") && s.contains("scale_cuda=format=yuv420p") && !s.contains("-pix_fmt")
+    let _ = import_line(mut e, "ffmpeg", "-c:v libx264")
+    assert !cmd(p, e, "ffmpeg", 1, .None).contains("-hwaccel_output_format")
+    p.muxer.name = "ffmpeg | MKV"
+    p.encoder = "nvenc"
+    assert rip.job.encoder_out(p, open("nvenc"), tools()).ends_with(".h264")
+    assert rip.job.encoder_out(p, open("nvenc"), rip.tools.Tools {}).ends_with(".mkv")
+}
+test "NVEncC gets values it accepts" {
+    let p = project(.FFmpeg)
+    let e = open("nvenc")
+    e.set_on("Resize", true)
+    e.set_num("--lookahead-level", 2.0)
+    let _ = import_line(mut e, "nvenc", "--transfer auto --preset p3")
+    let s = cmd(p, e, "nvenc", 1, .None)
+    assert !s.contains("--vpp-resize") && !s.contains("--lookahead-level") && !s.contains(" auto ") && !s.contains("--bframes")
+    p.media.streams[0].transfer = "bt709"
+    assert cmd(p, e, "nvenc", 1, .None).contains("--transfer bt709 ")
+    let r = Request { project: p.clone(), tools: tools(), script_path: "/v/t/out.vpy", pass: 1, chunk: .None, out: "/v/t/out_out.mkv" }
+    assert command(e, "nvenc", r).contains("--bframes 2")
+    e.set_sel("Deinterlacer", 3)
+    e.set_sel("DecombBlend", 1)
+    assert e.item_args([]).contains("--vpp-decomb blend=on")
+}

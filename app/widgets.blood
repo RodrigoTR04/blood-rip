@@ -1,0 +1,74 @@
+/// The small parts all pages are made of.
+namespace app
+
+pub struct Look { pub t: ui.Theme, pub kit: ui.tokens.Theme }
+pub fn look_of(s: State) -> Look { if s.set.dark { Look { t: ui.Theme.dark(), kit: .Dark } } else { Look { t: ui.Theme.light(), kit: .Light } } }
+
+fn body() -> ui.Font { ui.Font.sized(13.0, ui.FACE_REGULAR) }
+fn small() -> ui.Font { ui.Font.sized(12.0, ui.FACE_REGULAR) }
+
+fn txt(mut v: ui.View<Msg>, l: Look, key: str, s: str) { let st = v.style(ui.Style { color: .Some(l.t.text), font: body() }); v.text(key, s, st) }
+fn dim(mut v: ui.View<Msg>, l: Look, key: str, s: str) { let st = v.style(ui.Style { color: .Some(l.t.muted), font: small() }); v.text(key, s, st) }
+fn head(mut v: ui.View<Msg>, l: Look, key: str, s: str) { let st = v.style(ui.Style { color: .Some(l.t.text), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) }); v.text(key, s, st) }
+
+fn btn(mut v: ui.View<Msg>, l: Look, key: str, label: str, move m: Msg) { ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { size: .Sm }, l.kit, move m) }
+fn go(mut v: ui.View<Msg>, l: Look, key: str, label: str, what: str, at: u64) { btn(mut v, l, key, label, .Do { what: what.clone(), at }) }
+fn main_btn(mut v: ui.View<Msg>, l: Look, key: str, label: str, disabled: bool, what: str) { ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled }, l.kit, .Do { what: what.clone(), at: 0 }) }
+fn check(mut v: ui.View<Msg>, l: Look, id: str, label: str, on: bool) { box(mut v, l, id, label, on, .Flip(id.clone())) }
+
+/// A checkbox. The kit's own draws its tick as a character that many Linux fonts lack.
+fn box(mut v: ui.View<Msg>, l: Look, key: str, label: str, on: bool, move m: Msg) {
+    let edge = v.style(ui.Style { border_w: 1.5, border: .Some(if on { l.t.accent } else { l.t.muted }), radius: 4.0, pad: ui.Insets.all(3.5) })
+    let dot = v.style(ui.Style { bg: .Some(if on { l.t.accent } else { l.t.bg }), radius: 2.0 })
+    v.row(key, ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.on_click(move m)
+        v.col("box", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: edge }) { mut v => v.rect("dot", ui.Box { h: .Fill, style: dot }) }
+        txt(mut v, l, "label", label)
+    }
+}
+
+/// A text field. While it is being typed in it shows what was typed, even if that is no number yet.
+fn field(mut v: ui.View<Msg>, l: Look, s: State, id: str, label: str, value: str, w: ui.Sizing) {
+    let shown = if s.edit == id { s.typed.clone() } else { value.clone() }
+    let st = v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0), radius: 5.0, bg: .Some(l.t.bg), color: .Some(if shown.is_empty() { l.t.subtle } else { l.t.text }), border_w: 1.0, border: .Some(l.t.border), font: body() })
+    v.field(id, label, shown, ui.FieldSpec { w, h: .Fixed { pt: 28.0 }, style: st }) { move t => Msg.Text { id: id.clone(), text: t } }
+}
+
+/// A label with a control to its right.
+fn row(mut v: ui.View<Msg>, l: Look, key: str, label: str, f: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.col("l", ui.Box { w: .Fixed { pt: 170.0 } }) { mut v => txt(mut v, l, "t", label) }
+        f(mut v)
+    }
+}
+
+/// A button that opens a list below it. Long lists scroll.
+fn menu(mut v: ui.View<Msg>, l: Look, s: State, id: str, label: str, list: Vec<str>, w: f32) {
+    let open = s.menu == id
+    v.col("menu-$id", ui.Box { w: .Fixed { pt: w } }) { mut v =>
+        ui.kit.button(mut v, "b", "$label", ui.kit.ButtonStyle { size: .Sm, fill: true }, l.kit, .Menu(id.clone()))
+        if open { entries(mut v, l, id, list) }
+    }
+}
+fn entries(mut v: ui.View<Msg>, l: Look, id: str, list: Vec<str>) {
+    let box = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 6.0, clip_children: true, pad: ui.Insets.all(3.0) })
+    let line = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), radius: 4.0, color: .Some(l.t.text), font: small(), hover_bg: .Some(ui.Color.over_srgb(l.t.surface, l.t.text, 0.08)) })
+    let h: f32 = if list.len() > 9 { 240.0 } else { list.len().to_f32() * 25.0 + 8.0 }
+    v.scroll("list", ui.Box { h: .Fixed { pt: h }, style: box }) { mut v =>
+        for i in 0..list.len() {
+            v.row_ix(i, ui.Box { style: line }) { mut v =>
+                v.on_click(.Pick { id: id.clone(), at: i })
+                v.label(list[i])
+            }
+        }
+    }
+}
+
+fn card(mut v: ui.View<Msg>, l: Look, key: str, title: str, f: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 8.0, pad: ui.Insets.all(12.0) })
+    v.col(key, ui.Box { gap: 8.0, style: st }) { mut v =>
+        if !title.is_empty() { head(mut v, l, "title", title) }
+        f(mut v)
+    }
+}
+fn names(list: [str]) -> Vec<str> { let o: Vec<str> = []; for x in list { o.push(x.clone()) }; o }

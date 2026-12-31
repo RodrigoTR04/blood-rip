@@ -1,0 +1,11 @@
+Workspace {
+    toolchain: "0.0.26"
+    members: [
+        ".deps/blood/pkg/ui/app",
+        "cli",
+        "rip", "app",
+        ".deps/blood/pkg/abi", ".deps/blood/pkg/color", ".deps/blood/pkg/gpu", ".deps/blood/pkg/motion", ".deps/blood/pkg/verify",
+        ".deps/blood/pkg/ui", ".deps/blood/pkg/ui/authority", ".deps/blood/pkg/ui/doc", ".deps/blood/pkg/ui/handoff",
+        ".deps/blood/pkg/ui/render_plan", ".deps/blood/pkg/ui/tokens",
+    ]
+}

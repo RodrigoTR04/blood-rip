@@ -1,0 +1,98 @@
+namespace app
+
+fn film() -> State {
+    let s = State { p: rip.Project { source: "/v/in.mkv", target: "/v/out.mkv", temp_dir: "/v/t", encoder: "x264", width: 640, height: 360, out_frames: 200, out_fps_num: 25, filters: rip.script.defaults(.FFmpeg) } }
+    s.p.media.streams = [rip.media.Stream { kind: .Video, width: 640, height: 360, fps_num: 25, frames: 200 }]
+    s.p.tracks = [rip.Track { file: "/v/in.mkv", stream: 0, profile: "Opus", channels: 2 }]
+    s
+}
+test "half-typed numbers stay as typed" {
+    let s = film()
+    s.text("param:Quant", "18.")
+    assert s.typed == "18." && rip.source.params(s.p).num("Quant") == 18.0
+    s.text("param:Quant", "")
+    assert s.typed == "" && rip.source.params(s.p).num("Quant") == 18.0
+}
+test "a bitrate typed anywhere reaches project and encoder" {
+    let s = film()
+    s.set_param(.Video, "Mode") { mut e => e.set_sel("Mode", 0) }
+    s.text("bitrate", "1234")
+    assert rip.source.params(s.p).num("Bitrate") == 1234.0
+    s.text("param:Bitrate", "900")
+    assert s.p.bitrate == 900
+}
+test "choosing a preset in the window" {
+    let s = film()
+    s.set_param(.Video, "Preset") { mut e => e.set_sel("Preset", 9) }
+    assert rip.source.params(s.p).item_args([]).contains("--preset placebo")
+}
+test "audio options stay with their track" {
+    let s = film()
+    s.set_param(.Audio, "Bitrate") { mut e => e.set_num("Bitrate", 96.0) }
+    assert rip.audio.kbps(s.p.tracks[0]) == 96.0
+}
+test "cropping by typing" {
+    let s = film()
+    s.text("crop-top", "44")
+    s.text("crop-bottom", "44")
+    assert s.p.height == 272 && s.p.filter_on("Crop") && s.stale
+}
+test "editing one line of a filter keeps the others" {
+    let s = film()
+    s.p.filters[1].script = "a\nb\nc"
+    s.text("filter:101", "B")
+    assert s.p.filters[1].script == "a\nB\nc"
+}
+test "the largest encoder page draws quickly" {
+    let s = film()
+    s.p.encoder = "nvenc"
+    s.page = .Encoder
+    let w = ui.Scene.open<Msg>(4096, 1120.0, 780.0)
+    let sh = ui.FakeShell {}
+    let t = std.perf.now_ns()
+    for _ in 0..10 { w.invalidate(); let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw) }
+    let ms = (std.perf.now_ns() - t) / 10000000
+    dbg(ms)
+    assert ms < 200
+}
+test "every page draws, and a click on the navigation arrives" {
+    let s = film()
+    s.set.events = [rip.store.Event {}]
+    s.jobs = [rip.store.Job { name: "a", path: "/a" }]
+    for (page, _) in PAGES {
+        s.page = page
+        let w = ui.Scene.open<Msg>(4096, 1120.0, 780.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        // Every page has the navigation; go to the jobs from each of them.
+        let jobs = ui.key("root").child("top").child("nav").index(12)
+        w.input_with(mut s, .Activate { id: jobs }, draw) { mut s, move m, move c => if m is .Go(p) { s.page = p }; move c }
+        assert s.page == .Jobs
+    }
+}
+test "menu keys" {
+    let .Some((k, m)) = key_of("Ctrl+Shift+O") else { assert false; return }
+    assert k == ui.KeyIn.Char { ch: 'o' } && m.cmd && m.shift && !m.opt
+    let .Some((f, _)) = key_of("F5") else { assert false; return }
+    assert f == ui.KeyIn.F { n: 5 }
+    assert key_of("").is_none() && key_of("Hyper+X").is_none()
+}
+test "menu entries run project commands and open pages" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.SystemProcess } {
+        let s = film()
+        s.menu_run("set-title My Film")
+        assert s.p.muxer.title == "My Film" && s.note.is_empty()
+        s.menu_run("page Compare")
+        assert s.page == .Compare
+        s.menu_run("set-crop 1 2")
+        assert s.note.contains("needs more")
+    }
+}
+test "splitting a range" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.SystemProcess } {
+        let s = film()
+        s.frame = 50
+        s.act("split-range", 0)
+        assert s.p.ranges == [rip.Range { start: 0, end: 49 }, rip.Range { start: 50, end: 199 }]
+    }
+}

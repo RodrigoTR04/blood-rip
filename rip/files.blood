@@ -1,0 +1,61 @@
+/// File name helpers and the file types StaxRip knows.
+namespace rip.files
+
+fn slash(p: str) -> u64 {
+    let i = p.len()
+    while i > 0 { if p.byte(i - 1) == '/' { return i }; i -= 1 }
+    0
+}
+
+pub fn name(p: str) -> str { p[slash(p)..p.len()].clone() }
+
+/// The folder, without a trailing slash; empty for a bare name.
+pub fn dir(p: str) -> str {
+    let i = slash(p)
+    if i == 0 { "" } else if i == 1 { "/" } else { p[0..i - 1].clone() }
+}
+
+fn dot(p: str) -> u64 {
+    let start = slash(p)
+    let i = p.len()
+    while i > start + 1 { if p.byte(i - 1) == '.' { return i }; i -= 1 }
+    0
+}
+
+/// The lower-case extension without its dot.
+pub fn ext(p: str) -> str { let i = dot(p); if i == 0 { "" } else { std.text.ascii_lower_str(p[i..p.len()].clone()) } }
+
+/// The path without its extension.
+pub fn stem(p: str) -> str { let i = dot(p); if i == 0 { p.clone() } else { p[0..i - 1].clone() } }
+
+/// The file name without its extension.
+pub fn base(p: str) -> str { let s = stem(p); s[slash(s)..s.len()].clone() }
+
+pub fn join(d: str, n: str) -> str { if d.is_empty() { n.clone() } else if d.ends_with("/") { "$d$n" } else { "$d/$n" } }
+
+pub fn is_valid_name(n: str) -> bool { !n.trim().is_empty() && !n.contains("/") && !n.contains("\n") && n.len() < 250 && n != "." && n != ".." }
+
+pub const VIDEO_ONLY: [str; 16] = ["264", "265", "266", "avc", "h264", "h265", "h266", "hevc", "hvc", "ivf", "m2v", "mpv", "obu", "vvc", "y4m", "av1"]
+pub const VIDEO: [str; 32] = ["264", "265", "266", "avc", "avi", "avs", "d2v", "divx", "flv", "h264", "h265", "h266", "hevc", "hvc", "ivf", "m2t", "m2ts", "m2v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "obu", "ogg", "ts", "vob", "vpy", "webm", "wmv", "y4m"]
+pub const AUDIO: [str; 23] = ["aac", "ac3", "ac4", "dts", "dtshd", "dtshr", "dtsma", "eac3", "ec3", "flac", "m4a", "mka", "mp2", "mp3", "mpa", "oga", "ogg", "opus", "pcm", "thd", "truehd", "w64", "wav"]
+pub const SUBTITLE: [str; 9] = ["ass", "idx", "smi", "srt", "ssa", "sup", "ttxt", "vtt", "webvtt"]
+
+pub fn is_one(list: [str], e: str) -> bool { for x in list { if x == e { return true } }; false }
+pub fn is_video(p: str) -> bool { is_one(VIDEO, ext(p)) }
+pub fn is_audio(p: str) -> bool { is_one(AUDIO, ext(p)) }
+pub fn is_subtitle(p: str) -> bool { is_one(SUBTITLE, ext(p)) }
+
+/// File names in `d`, sorted; empty when it can't be read.
+pub fn list(d: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(d) ?? [] { out.push(e.name.clone()) }
+    out.sort()
+    out
+}
+
+pub fn exists(p: str) -> bool needs { std.sys.Fs } { !p.is_empty() && (std.sys.Fs.exists(p) ?? false) }
+
+pub fn size(p: str) -> u64 needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try std.sys.Fs.lstat(p)
+    match st { .Some(s) => s.len, .None => 0 }
+}

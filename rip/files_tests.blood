@@ -1,0 +1,13 @@
+namespace rip.files
+
+test "paths" {
+    std.test.assert_eq("dir", dir("/a/b.c/d.MKV"), "/a/b.c")
+    std.test.assert_eq("root", dir("/x.mkv"), "/")
+    std.test.assert_eq("ext", ext("/a/b.c/d.MKV"), "mkv")
+    std.test.assert_eq("no ext", ext("/a/b.c/d"), "")
+    std.test.assert_eq("hidden", ext("/a/.bashrc"), "")
+    std.test.assert_eq("base", base("/a/b.c/d.e.mkv"), "d.e")
+    std.test.assert_eq("stem", stem("/a/b.c/d.e.mkv"), "/a/b.c/d.e")
+    assert is_video("/x.Y4M") && is_audio("a.dtsma") && is_subtitle("b.srt")
+    assert !is_valid_name("a/b") && !is_valid_name("..") && is_valid_name("a b")
+}

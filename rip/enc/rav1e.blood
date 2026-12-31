@@ -1,0 +1,37 @@
+/// rav1e parameters, translated from StaxRip's `Rav1eParams`.
+namespace rip.enc.rav1e
+
+pub fn defs() -> Vec<rip.enc.Param> {
+    let d: Vec<rip.enc.Param> = Vec.with_capacity(19)
+    defs_0(mut d)
+    d
+}
+
+fn defs_0(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "Tune", kind: .Opt, key: "--tune", path: "Main", text: "Tune", help: "Quality tuning (Will enforce partition sizes >= 8x8)", switch: "--tune", help_switch: "--tune", options: ["PSNR", "Psychovisual"], values: ["psnr", "psychovisual"] })
+    d.push(rip.enc.Param { id: "Mode", kind: .Opt, key: "Mode", path: "Main", text: "Mode", options: ["Speed", "Bitrate"], values: ["--speed", "--bitrate"], always_on: true })
+    d.push(rip.enc.Param { id: "Passes", kind: .Opt, key: "Passes", path: "Main", text: "Passes", help_switch: "--first-pass", switches: ["--first-pass", "--second-pass"], options: ["One Pass", "Two Passes"], visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") == 1) }) })
+    d.push(rip.enc.Param { id: "Speed", kind: .Num, key: "--speed", path: "Main", text: "Speed", switch: "--speed", help_switch: "--speed", init: 6.0, def: 6.0, min: 0.0, max: 10.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") == 0) }), args: .Some({ (p: rip.enc.Params) -> str => rip.enc.fmt(p.num("Speed")) }) })
+    d.push(rip.enc.Param { id: "Bitrate", kind: .Num, key: "Bitrate", path: "Main", text: "Bitrate", min: 0.0, max: 9999.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("Mode") == 1) }), args: .Some({ (p: rip.enc.Params) -> str => rip.enc.fmt(p.num("Bitrate")) }) })
+    d.push(rip.enc.Param { id: "Quantizer", kind: .Num, key: "--quantizer", path: "Main", text: "Quantizer", switch: "--quantizer", help_switch: "--quantizer", init: 100.0, def: 100.0, min: 0.0, max: 255.0, step: 1.0 })
+    d.push(rip.enc.Param { id: "Keyint", kind: .Num, key: "--keyint", path: "Main", text: "Keyframe Interval", switch: "--keyint", help_switch: "--keyint", init: 240.0, def: 240.0, min: 0.0, max: 300.0 })
+    d.push(rip.enc.Param { id: "MinKeyint", kind: .Num, key: "--min-keyint", path: "Main", text: "Min Keyframe", switch: "--min-keyint", help_switch: "--min-keyint", init: 12.0, def: 12.0, min: 0.0, max: 300.0 })
+    d.push(rip.enc.Param { id: "Threads", kind: .Num, key: "--threads", path: "Main", text: "Threads", switch: "--threads", help_switch: "--threads", min: 0.0, max: 20.0 })
+    d.push(rip.enc.Param { id: "Limit", kind: .Num, key: "--limit", path: "Main", text: "Limit", help: "Maximum number of frames to encode", switch: "--limit", help_switch: "--limit" })
+    d.push(rip.enc.Param { id: "--low-latency", key: "--low-latency", path: "Main", text: "Low Latency", switch: "--low-latency", help_switch: "--low-latency" })
+    d.push(rip.enc.Param { id: "--mastering-display", kind: .Str, key: "--mastering-display", path: "VUI", text: "Master Display", switch: "--mastering-display", help_switch: "--mastering-display" })
+    d.push(rip.enc.Param { id: "Light", kind: .Num, key: "--content-light", path: "VUI", text: "Content Light", switch: "--content-light", help_switch: "--content-light", min: 0.0, max: 2147483647.0, step: 50.0, args: .Some({ (p: rip.enc.Params) -> str => (if ((p.num("Light") != 0.0) || (p.num("MaxFALL") != 0.0)) { "--content-light \"${rip.enc.fmt(p.num("Light"))},${rip.enc.fmt(p.num("MaxFALL"))}\"" } else { "" }) }), import: .Some(import_light) })
+    d.push(rip.enc.Param { id: "MaxFALL", kind: .Num, key: "Maximum FALL", path: "VUI", text: "Maximum FALL", help_switch: "--content-light", switches: ["--content-light"], min: 0.0, max: 2147483647.0, step: 50.0 })
+    d.push(rip.enc.Param { id: "Prime", kind: .Opt, key: "--primaries", path: "VUI", text: "Primaries", switch: "--primaries", help_switch: "--primaries", options: ["BT709", "Unspecified", "BT470M", "BT470BG", "BT601", "SMPTE240", "GenericFilm", "BT2020", "XYZ", "SMPTE431", "SMPTE432", "EBU3213"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "Matrix", kind: .Opt, key: "--matrix", path: "VUI", text: "Matrix", switch: "--matrix", help_switch: "--matrix", options: ["Identity", "BT709", "Unspecified", "FCC", "BT470BG", "BT601", "SMPTE240", "YCgCo", "BT2020NCL", "BT2020CL", "SMPTE2085", "ChromatNCL", "ChromatCL", "ICtCp"], init: 2.0, def: 2.0 })
+    d.push(rip.enc.Param { id: "Transfer", kind: .Opt, key: "--transfer", path: "VUI", text: "Transfer", switch: "--transfer", help_switch: "--transfer", options: ["BT709", "Unspecified", "BT470M", "BT470BG", "BT601", "SMPTE240", "Linear", "Log100", "Log100Sqrt10", "IEC61966", "BT1361", "SRGB", "BT2020_10Bit", "BT2020_12Bit", "SMPTE2084", "SMPTE428", "HLG"], init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "Range", kind: .Opt, key: "--range", path: "VUI", text: "Range", switch: "--range", help_switch: "--range", options: ["Unspecified", "Limited", "Full"] })
+    d.push(rip.enc.Param { id: "Custom", kind: .Str, key: "Custom", path: "Custom", text: "Custom", always_on: true, quotes: .Never })
+}
+
+fn import_light(mut p: rip.enc.Params, param: str, arg: str) {
+    let a = arg.replace("\"", "").split(",")
+    if a.len() < 2 { return }
+    p.set_num("Light", rip.enc.to_int(a[0]).to_f64())
+    p.set_num("MaxFALL", rip.enc.to_int(a[1]).to_f64())
+}

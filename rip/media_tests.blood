@@ -1,0 +1,33 @@
+namespace rip.media
+
+const SAMPLE: str = r#"{"streams":[
+{"index":0,"codec_name":"hevc","profile":"Main 10","codec_type":"video","width":3840,"height":2160,"sample_aspect_ratio":"1:1","pix_fmt":"yuv420p10le","color_range":"tv","color_space":"bt2020nc","color_transfer":"smpte2084","color_primaries":"bt2020","r_frame_rate":"24000/1001","avg_frame_rate":"24000/1001","disposition":{"default":1,"attached_pic":0},
+"side_data_list":[{"side_data_type":"Mastering display metadata","red_x":"35400/50000","red_y":"14600/50000","green_x":"8500/50000","green_y":"39850/50000","blue_x":"6550/50000","blue_y":"2300/50000","white_point_x":"15635/50000","white_point_y":"16450/50000","min_luminance":"50/10000","max_luminance":"10000000/10000"},{"side_data_type":"Content light level metadata","max_content":1000,"max_average":400}]},
+{"index":1,"codec_name":"dts","profile":"DTS-HD MA","codec_type":"audio","sample_rate":"48000","channels":6,"tags":{"language":"eng","title":"Main"},"disposition":{"default":1}},
+{"index":2,"codec_name":"ac3","codec_type":"audio","channels":2,"bit_rate":"192000"},
+{"index":3,"codec_name":"hdmv_pgs_subtitle","codec_type":"subtitle","tags":{"language":"ger"},"disposition":{"forced":1}},
+{"index":4,"codec_name":"mjpeg","codec_type":"video","disposition":{"attached_pic":1}}],
+"chapters":[{"start_time":"0.000000","end_time":"60.5","tags":{"title":"One"}}],
+"format":{"format_name":"matroska,webm","duration":"100.1","size":"1000","bit_rate":"80000","tags":{"title":"Film"}}}"#
+
+test "reads streams, HDR data and chapters" {
+    let m = parse("/a.mkv", SAMPLE)?
+    let .Some(v) = m.video() else { assert false; return }
+    assert v.bits == 10 && v.width == 3840 && !v.vfr
+    assert v.frames == 2400
+    std.test.assert_eq("mastering", v.mastering, "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,50)")
+    assert v.max_cll == 1000 && v.max_fall == 400
+    let a = m.of(.Audio)
+    assert a.len() == 2 && a[1].nth == 1
+    std.test.assert_eq("dts", a[0].ext(), "dtsma")
+    let s = m.of(.Subtitle)
+    assert s[0].forced && s[0].lang == "ger"
+    // Cover art must not count as a second video.
+    assert m.of(.Video).len() == 1 && m.of(.Attachment).len() == 1
+    assert m.chapters.len() == 1 && m.title == "Film"
+}
+
+test "bad probe output fails" {
+    let r = try parse("/a", "nope")
+    assert r.is_err()
+}

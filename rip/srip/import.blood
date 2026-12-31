@@ -1,0 +1,218 @@
+/// Turns a StaxRip project into one of ours.
+namespace rip.srip
+
+const ENCODERS: [(str, str); 15] = [("x264Enc", "x264"), ("x265Enc", "x265"), ("SvtAv1Enc", "svtav1"), ("SvtAv1EssentialEnc", "svtav1_essential"), ("SvtAv1HdrEnc", "svtav1_hdr"), ("SvtAv1PsyexEnc", "svtav1_psyex"), ("SvtAv1TritiumEnc", "svtav1_tritium"), ("AOMEnc", "aom"), ("Rav1e", "rav1e"), ("VvencffappEnc", "vvenc"), ("NVEnc", "nvenc"), ("QSVEnc", "qsvenc"), ("VCEEnc", "vceenc"), ("ffmpegEnc", "ffmpeg"), ("BatchEncoder", "command")]
+
+/// What was read, and what could not be carried over.
+pub struct Imported { pub project: rip.Project, pub notes: Vec<str> }
+
+/// The top level holds one entry per project field; objects are stored as nested files of their own.
+struct Fields { plain: Map<str, Val>, nested: Map<str, Graph> }
+
+fn Fields.text(f: Fields, n: str) -> str { match f.plain.get_view(n) { .Some(v) => match v { .Str(s) => s.clone(), _ => "" }, .None => "" } }
+fn Fields.int(f: Fields, n: str, other: u64) -> u64 { match f.plain.get_view(n) { .Some(v) => match v { .Num(x) => if x > 0.0 { x.to_u64() } else { 0 }, _ => other }, .None => other } }
+fn Fields.on(f: Fields, n: str, other: bool) -> bool { match f.plain.get_view(n) { .Some(v) => match v { .Bool(b) => b, _ => other }, .None => other } }
+
+/// `C:\dir\file` as a path this system could have, so that names and folders can be taken apart.
+fn path(s: str) -> str { s.replace("\\", "/") }
+
+fn lang(g: Graph, owner: Val) -> str {
+    let c = g.field(g.field(owner, "Language"), "CultureInfo")
+    let n = g.str(c, "m_name")
+    if n.len() < 2 { return "und" }
+    rip.source.three_letters(std.text.ascii_lower_str(n.split("-")[0]))
+}
+
+/// The key StaxRip gave a parameter. It depends on the switches, and several parameters can share one.
+fn keys(d: rip.enc.Param) -> Vec<str> {
+    let k: Vec<str> = [d.key.clone(), "${d.text}${d.help_switch}", d.switch.clone(), d.text.clone()]
+    k
+}
+
+fn encoder(g: Graph, mut p: rip.Project, mut notes: Vec<str>) {
+    let v = Val.Ref(g.root)
+    let class = g.class(v)
+    if class == "NullEncoder" { p.encoder = "copy"; p.values = []; return }
+    let id = ""
+    for (c, i) in ENCODERS { if c == class { id = i.clone() } }
+    if id.is_empty() { notes.push("The encoder $class is not known here; ${rip.enc.title(p.encoder)} is used."); return }
+    p.encoder = id.clone()
+    let e = rip.enc.open(id)
+    if id == "command" { e.set_str("Custom", g.str(v, "CommandLines")); e.set_str("Ext", g.str(v, "OutputFileType")); rip.source.store_params(mut p, e); return }
+    let store = g.field(v, "ParamsStore")
+    let missed: Vec<str> = []
+    for (kind, dict) in [(rip.enc.Kind.Bool, "Bool"), (rip.enc.Kind.Opt, "Int"), (rip.enc.Kind.Num, "Double"), (rip.enc.Kind.Str, "String")] {
+        for (key, value) in g.pairs(g.field(store, dict)) {
+            let hit = false
+            for i in 0..e.defs.len() {
+                if e.defs[i].kind != kind || !keys(e.defs[i]).contains(key) { continue }
+                hit = true
+                let pid = e.defs[i].id.clone()
+                match value { .Bool(b) => e.set_on(pid, b), .Num(n) => e.set_num(pid, n), .Str(s) => e.set_str(pid, s), _ => {} }
+            }
+            if !hit { missed.push(key.clone()) }
+        }
+    }
+    if !missed.is_empty() { notes.push("Encoder options that don't exist here: ${std.text.join(missed, ", ")}.") }
+    rip.enc.refresh_defaults(mut e, id)
+    rip.source.store_params(mut p, e)
+}
+
+fn muxer(g: Graph, mut p: rip.Project, mut notes: Vec<str>) {
+    let m = g.field(Val.Ref(g.root), "Muxer")
+    let class = g.class(m)
+    p.muxer.name = match class {
+        "MkvMuxer" => "MKV (mkvmerge)", "WebMMuxer" => "WebM (mkvmerge)", "MP4Muxer" => "MP4 (mp4box)", "NullMuxer" => "No Muxing", "BatchMuxer" => "Command Line"
+        "ffmpegMuxer" => { let n = "ffmpeg | ${std.text.ascii_upper_str(g.str(m, "OutputFormat"))}"; if rip.files.is_one(rip.mux.NAMES, n) { n } else { "ffmpeg | MKV" } }
+        _ => { notes.push("The container $class is not known here."); return }
+    }
+    p.muxer.title = g.str(m, "Title")
+    p.muxer.video_title = g.str(m, "VideoTrackName")
+    p.muxer.dar = g.str(m, "DAR")
+    p.muxer.chapters = path(g.str(m, "ChapterFile"))
+    p.muxer.timestamps = path(g.str(m, "TimestampsFile"))
+    p.muxer.tags_file = path(g.str(m, "TagFile"))
+    p.muxer.cover = path(g.str(m, "CoverFile"))
+    p.muxer.switches = g.str(m, "AdditionalGeneralSwitches")
+    if class == "BatchMuxer" { p.muxer.command = g.str(m, "CommandLines"); p.muxer.command_ext = g.str(m, "OutputType") }
+    for a in g.list(g.field(m, "Attachments")) { if a is .Str(s) { p.muxer.attachments.push(path(s)) } }
+    for t in g.list(g.field(g.field(m, "Tags"), "items")) { p.muxer.tags.push(rip.Value { key: g.str(t, "Name"), value: g.str(t, "Value") }) }
+    for x in g.list(g.field(m, "Subtitles")) {
+        let f = path(g.str(x, "Path"))
+        let inside = !rip.files.is_subtitle(f)
+        p.subtitles.push(rip.Subtitle { file: f, stream: if inside { g.num(x, "Index").to_i64() } else { -1 }, lang: lang(g, x), title: g.str(x, "Title"), enabled: g.bool(x, "Enabled"), default: g.bool(x, "Default"), forced: g.bool(x, "Forced"), commentary: g.bool(x, "Commentary"), hearing_impaired: g.bool(x, "Hearingimpaired"), bytes: std.num.max(g.num(x, "Size"), 0.0).to_u64() })
+    }
+}
+
+const CODECS: [str; 12] = ["AAC", "AC3", "AC4", "EAC3", "DTS", "FLAC", "MP3", "Opus", "Vorbis", "W64", "WAV", "None"]
+
+fn track(g: Graph, a: Val) -> Option<rip.Track> {
+    let file = path(g.str(a, "File"))
+    if file.is_empty() { return .None }
+    let t = rip.Track { file, lang: lang(g, a), title: g.str(a, "StreamName"), delay: g.num(a, "Delay").to_i64(), gain: g.num(a, "Gain"), default: g.bool(a, "Default"), forced: g.bool(a, "Forced"), commentary: g.bool(a, "Commentary"), channels: std.num.max(g.num(a, "Channels"), 0.0).to_u64() }
+    let st = g.field(a, "Stream")
+    if g.obj(st).is_some() { t.stream = g.num(st, "Index").to_i64(); t.channels = std.num.max(g.num(st, "Channels"), 0.0).to_u64(); t.rate = std.num.max(g.num(st, "SamplingRate"), 0.0).to_u64(); t.source_kbps = std.num.max(g.num(st, "Bitrate"), 0.0).to_u64(); t.codec = std.text.ascii_lower_str(g.str(st, "Format")).replace("-", "") }
+    t.profile = match g.class(a) { "MuxAudioProfile" => "Copy", "NullAudioProfile" => "None", "BatchAudioProfile" => { t.command = g.str(a, "CommandLines"); "Command Line" }, _ => CODECS[std.num.clamp(g.num(g.field(a, "Params"), "Codec"), 0.0, 11.0).to_u64()].clone() }
+    if !rip.audio.is_encoded(t) { return .Some(t) }
+    let q = g.field(a, "Params")
+    let e = rip.audio.params_for(t.profile)
+    e.set_num("Bitrate", std.num.clamp(g.num(a, "Bitrate"), 8.0, 6144.0))
+    e.set_num("Quality", g.num(q, "Quality"))
+    e.set_sel("RateMode", g.num(q, "RateMode").to_i64())
+    e.set_sel("Encoder", match g.num(q, "Encoder").to_i64() { 1 => 6, 2 => 5, 3 => 3, 4 => 1, 5 => 4, 6 => 2, _ => 0 })
+    e.set_sel("Channels", match g.num(q, "ChannelsMode").to_i64() { 1 => 1, 2 => 2, 6 => 3, 7 => 4, 8 => 5, _ => 0 })
+    let rate = rip.enc.fmt(g.num(q, "SamplingRate"))
+    let at = e.at("SamplingRate")
+    for k in 0..e.defs[at].options.len() { if e.defs[at].options[k] == rate { e.set_sel("SamplingRate", k.to_i64()) } }
+    e.set_on("Normalize", g.bool(q, "Normalize"))
+    e.set_sel("NormalizeMode", g.num(q, "ffmpegNormalizeMode").to_i64())
+    e.set_on("CenterStereo", g.bool(q, "CenterOptimizedStereo"))
+    e.set_on("CoreOnly", g.bool(a, "ExtractDTSCore"))
+    e.set_on("FdkInFfmpeg", g.bool(q, "ffmpegLibFdkAAC"))
+    for (id, n) in [("LoudI", "ffmpegLoudnormIntegrated"), ("LoudTP", "ffmpegLoudnormTruePeak"), ("LoudLRA", "ffmpegLoudnormLRA"), ("DynF", "ffmpegDynaudnormF"), ("DynG", "ffmpegDynaudnormG"), ("DynP", "ffmpegDynaudnormP"), ("DynM", "ffmpegDynaudnormM"), ("DynR", "ffmpegDynaudnormR"), ("DynS", "ffmpegDynaudnormS")] { if g.field(q, n) != Val.Null { e.set_num(id, g.num(q, n)) } }
+    e.set_str("Custom", g.str(q, "CustomSwitches"))
+    t.values = rip.values_of(e.saved())
+    .Some(t)
+}
+
+/// Reads the bytes of a `.srip` file.
+pub fn read(move data: Vec<u8>) -> Imported fails { Bad } {
+    let top = parse(move data)?
+    let f = Fields { plain: Map.new(), nested: Map.new() }
+    let notes: Vec<str> = []
+    for c in top.list(Val.Ref(top.root)) {
+        let name = top.str(c, "Name")
+        match top.field(c, "Value") {
+            .Bytes(b) => match try parse(b.clone()) { .Ok(g) => f.nested.insert(name, move_graph(g)), .Err(e) => notes.push("The field $name can't be read: ${e.why}.") }
+            .Null => {}
+            x => f.plain.insert(name, x.clone())
+        }
+    }
+    if f.plain.len() == 0 && f.nested.len() == 0 { fail Bad { why: "this is not a StaxRip project", at: 0 } }
+    let p = rip.Project { engine: .AviSynth, encoder: "x265" }
+    p.source = path(f.text("SourceFile"))
+    p.target = path(f.text("TargetFileValue"))
+    p.temp_dir = path(f.text("TempDir"))
+    while p.temp_dir.ends_with("/") && p.temp_dir.len() > 1 { p.temp_dir = p.temp_dir[0..p.temp_dir.len() - 1].clone() }
+    p.width = f.int("TargetWidth", 1920)
+    p.height = f.int("TargetHeight", 1080)
+    p.bitrate = f.int("VideoBitrate", 5000)
+    p.size = f.int("TargetSize", 5000)
+    p.fixed_bitrate = f.on("BitrateIsFixed", true)
+    p.anamorphic = f.on("SourceAnamorphic", false)
+    p.crop = rip.Crop { left: f.int("CropLeftValue", 0), top: f.int("CropTopValue", 0), right: f.int("CropRightValue", 0), bottom: f.int("CropBottomValue", 0) }
+    match f.plain.get_view("Compressibility") { .Some(v) => if v is .Num(n) { p.compressibility = n }, .None => {} }
+    p.opts.itu = f.on("ITU", false)
+    p.opts.import_vui = f.on("ImportVUIMetadata", true)
+    p.opts.warn_ar_error = f.on("WarnArError", true)
+    p.opts.warn_no_audio = f.on("WarnNoAudio", false)
+    p.opts.warn_identical_audio = f.on("WarnIdenticalAudio", true)
+    p.opts.remind_crop = f.on("RemindToCrop", false)
+    p.opts.remind_cut = f.on("RemindToCut", false)
+    p.opts.remind_filters = f.on("RemindToSetFilters", false)
+    p.opts.remind_comp_check = f.on("RemindToDoCompCheck", false)
+    p.opts.abort_on_frame_mismatch = f.on("AbortOnFrameMismatch", true)
+    p.opts.skip_video = f.on("SkipVideoEncoding", false)
+    p.opts.skip_audio = f.on("SkipAudioEncoding", false)
+    p.opts.thumbnails = f.on("Thumbnailer", false)
+    p.opts.output_mod = std.num.max(f.int("ForcedOutputMod", 2), 1)
+    p.opts.output_mod_ignorable = f.on("ForcedOutputModIgnorable", false)
+    p.opts.auto_resize_pixels = f.int("AutoResizeImage", 0)
+    p.opts.default_target_folder = path(f.text("DefaultTargetFolder"))
+    p.opts.default_target_name = f.text("DefaultTargetName")
+    p.opts.custom_source_par = f.text("CustomSourcePAR")
+    p.opts.custom_source_dar = f.text("CustomSourceDAR")
+    p.opts.custom_target_par = f.text("CustomTargetPAR")
+    p.opts.custom_target_dar = f.text("CustomTargetDAR")
+    p.opts.code_top = f.text("CodeAtTop")
+    p.opts.code_bottom = f.text("CodeAtBottom")
+    if !f.text("PreferredAudio").is_empty() { p.opts.preferred_audio = f.text("PreferredAudio") }
+    if !f.text("PreferredSubtitles").is_empty() { p.opts.preferred_subtitles = f.text("PreferredSubtitles") }
+    if f.nested.get_view("SourceFiles") is .Some(g) { for x in g.list(Val.Ref(g.root)) { if x is .Str(s) { p.sources.push(path(s)) } } }
+    if f.nested.get_view("Ranges") is .Some(g) { for x in g.list(Val.Ref(g.root)) { let a = g.num(x, "Start"); let b = g.num(x, "End"); if a >= 0.0 && b >= a { p.ranges.push(rip.Range { start: a.to_u64(), end: b.to_u64() }) } } }
+    if f.nested.get_view("Script") is .Some(g) {
+        let v = Val.Ref(g.root)
+        p.engine = if g.num(v, "Engine") == 1.0 { .VapourSynth } else { .AviSynth }
+        for x in g.list(g.field(v, "Filters")) {
+            let cat = g.str(x, "Category")
+            // Cuts are kept as ranges and written into the script from there.
+            if cat == "Cutting" { continue }
+            p.filters.push(rip.Filter { category: cat, name: g.str(x, "Path"), script: g.str(x, "Script").replace("\r", ""), active: g.bool(x, "Active") })
+        }
+    }
+    if p.filters.is_empty() { p.filters = rip.script.defaults(p.engine) }
+    if f.nested.get_view("VideoEncoder") is .Some(g) { encoder(g, mut p, mut notes); muxer(g, mut p, mut notes) }
+    if f.nested.get_view("AudioTracks") is .Some(g) { for x in g.list(Val.Ref(g.root)) { if track(g, g.field(x, "audioProfile")) is .Some(t) { p.tracks.push(t.clone()) } } }
+    if f.nested.get_view("AudioFiles") is .Some(g) { for x in g.list(Val.Ref(g.root)) { if track(g, x) is .Some(t) { p.tracks.push(t.clone()) } } }
+    if p.sources.is_empty() && !p.source.is_empty() { p.sources = [p.source.clone()] }
+    Imported { project: p, notes }
+}
+fn move_graph(g: Graph) -> Graph { g.clone() }
+
+/// Points a project from a Windows PC at the files here: those next to the project or in its temp folder.
+pub fn relocate(mut p: rip.Project, project_file: str) -> Vec<str> needs { std.sys.Fs } {
+    let here = rip.files.dir(project_file)
+    let lost: Vec<str> = []
+    let old_temp = p.temp_dir.clone()
+    p.source = find(p.source, here, mut lost)
+    for i in 0..p.sources.len() { p.sources[i] = find(p.sources[i], here, mut lost) }
+    for i in 0..p.tracks.len() { p.tracks[i].file = find(p.tracks[i].file, here, mut lost) }
+    for i in 0..p.subtitles.len() { p.subtitles[i].file = find(p.subtitles[i].file, here, mut lost) }
+    for i in 0..p.muxer.attachments.len() { p.muxer.attachments[i] = find(p.muxer.attachments[i], here, mut lost) }
+    p.muxer.chapters = find(p.muxer.chapters, here, mut lost)
+    p.muxer.cover = find(p.muxer.cover, here, mut lost)
+    p.muxer.timestamps = find(p.muxer.timestamps, here, mut lost)
+    p.muxer.tags_file = find(p.muxer.tags_file, here, mut lost)
+    if !p.source.is_empty() && !here.is_empty() {
+        if !p.target.starts_with("/") { p.target = rip.files.join(rip.files.dir(p.source), rip.files.name(p.target)) }
+        if !old_temp.starts_with("/") { p.temp_dir = rip.files.join(rip.files.dir(p.source), "${rip.files.base(p.source)}_temp") }
+    }
+    lost
+}
+fn find(f: str, here: str, mut lost: Vec<str>) -> str needs { std.sys.Fs } {
+    if f.is_empty() || rip.files.exists(f) { return f.clone() }
+    let n = rip.files.name(f)
+    for d in [here.clone(), rip.files.dir(here), rip.files.join(here, rip.files.name(rip.files.dir(f)))] { let x = rip.files.join(d, n); if rip.files.exists(x) { return x } }
+    if !lost.contains(f) { lost.push(f.clone()) }
+    f.clone()
+}

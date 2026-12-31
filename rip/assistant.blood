@@ -1,0 +1,100 @@
+/// The assistant: checks a project and says what to fix next.
+namespace rip.assistant
+
+/// What clicking a tip opens.
+@derive(Copy, Eq, Show) pub enum Go { Nothing, Open, Crop, Preview, Filters, Encoder, Container, Audio, Target, Tools, CompCheck, Resize }
+
+@derive(Eq, Show)
+pub struct Tip {
+    pub title: str
+    pub text: str
+    /// A blocking tip has to be fixed; others can be dismissed.
+    pub block: bool = false
+    pub go: Go = .Nothing
+}
+
+fn tip(mut l: Vec<Tip>, block: bool, title: str, text: str, go: Go) { l.push(Tip { title: title.clone(), text: text.clone(), block, go }) }
+
+/// Every remark about the project, most important first. Dismissed tips are left out.
+pub fn check(p: rip.Project, e: rip.enc.Params, tools: rip.tools.Tools, target_exists: bool) -> Vec<Tip> {
+    let l: Vec<Tip> = []
+    for t in ["ffmpeg", "ffprobe", "bash"] { if !tools.has(t) { tip(mut l, true, "Missing program", "$t is not installed. Install it or set its path in Tools.", .Tools) } }
+    if p.source.is_empty() { tip(mut l, true, "Open a source", "Open a video file to begin.", .Open); return l }
+    if !p.script_error.is_empty() { tip(mut l, true, "Filter script error", p.script_error, .Filters) }
+    if p.filters.is_empty() || !p.filters[0].active || p.filters[0].category != "Source" { tip(mut l, true, "Filter setup", "The first filter must be in the category Source.", .Filters) }
+    let tool = rip.enc.tool(p.encoder)
+    if !tools.has(tool) { tip(mut l, true, "Encoder missing", "${rip.enc.title(p.encoder)} needs $tool, which is not installed.", .Tools) }
+    let mt = rip.mux.tool(p.muxer.name)
+    if !tools.has(mt) { tip(mut l, true, "Container tool missing", "${p.muxer.name} needs $mt, which is not installed. An ffmpeg container works without it.", .Container) }
+    if p.engine == .VapourSynth && !tools.has("vspipe") { tip(mut l, true, "VapourSynth missing", "VapourSynth scripts need vspipe, which is not installed.", .Tools) }
+
+    if p.source == p.target { tip(mut l, true, "Invalid target", "The source and target are the same file.", .Target) }
+    if !rip.files.is_valid_name(rip.files.name(p.target)) { tip(mut l, true, "Invalid target", "The target file name is not valid.", .Target) }
+    let want = rip.source.target_ext(p, e)
+    if !want.is_empty() && rip.files.ext(p.target) != want { tip(mut l, true, "Invalid file type", "The container needs $want as the target's file type.", .Target) }
+    let out = rip.enc.out_ext(e, p.encoder, p.muxer.name)
+    if !rip.mux.takes(p.muxer.name, out) { tip(mut l, true, "Encoder and container don't fit", "The encoder writes $out, but ${p.muxer.name} takes only: ${rip.mux.inputs(p.muxer.name)}.", .Container) }
+
+    if rip.mux.needs_times(p.muxer.name, out) && rip.mux.timer(out, tools).is_empty() && !rip.job.writes_mkv(p.encoder) { tip(mut l, true, "Container tool missing", "${p.muxer.name} can't store raw $out by itself. Install ${if out == "vvc" { "MP4Box" } else { "mkvmerge or MP4Box" }}.", .Tools) }
+
+    let relevant: u64 = 0
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        if t.profile == "None" { continue }
+        relevant += 1
+        let x = rip.audio.out_ext(t)
+        if !rip.mux.takes(p.muxer.name, x) { tip(mut l, true, "Audio and container don't fit", "Audio track ${i + 1} is $x, but ${p.muxer.name} takes only: ${rip.mux.inputs(p.muxer.name)}.", .Audio) }
+        if t.file == p.target { tip(mut l, true, "Invalid target", "Audio track ${i + 1} is read from the target file.", .Target) }
+        if rip.audio.is_encoded(t) {
+            let a = rip.audio.params_of(t)
+            let prog = rip.audio.encoder(a)
+            if !tools.has(if prog == "deezy" { "DeeZy" } else { prog }) { tip(mut l, true, "Audio encoder missing", "Audio track ${i + 1} needs $prog, which is not installed.", .Audio) }
+            let ch = rip.audio.out_channels(t, a)
+            if (t.profile == "AC3" || t.profile == "EAC3") && ch > 6 && prog == "ffmpeg" { tip(mut l, true, "Too many channels", "ffmpeg writes ${t.profile} with at most 5.1 channels. Change track ${i + 1}.", .Audio) }
+            let br = rip.enc.round_even(a.num("Bitrate"))
+            if t.profile == "AC3" && br % (if br > 256 { 64 } else { 32 }) != 0 { tip(mut l, false, "Unusual bitrate", "AC3 has no $br kbit/s. Change track ${i + 1}.", .Audio) }
+        }
+        if t.delay > 2000 || t.delay < -2000 { tip(mut l, false, "High audio delay", "Track ${i + 1} is shifted by ${t.delay} ms, which hints at a sync problem.", .Audio) }
+        if p.opts.warn_identical_audio { for k in 0..i { if p.tracks[k].file == t.file && p.tracks[k].stream == t.stream && p.tracks[k].profile == t.profile { tip(mut l, false, "Same audio twice", "Tracks ${k + 1} and ${i + 1} are the same.", .Audio) } } }
+    }
+    if relevant == 0 && p.opts.warn_no_audio { tip(mut l, false, "No audio", "The target will have no audio.", .Audio) }
+    for i in 0..p.subtitles.len() {
+        if p.subtitles[i].enabled && p.muxer.name == "WebM (mkvmerge)" { tip(mut l, false, "Subtitles are left out", "mkvmerge can't write subtitles to WebM. The container ffmpeg | WEBM can.", .Container); break }
+        if p.subtitles[i].enabled && p.subtitles[i].is_picture() && (rip.mux.text_only(p.muxer.name) || !p.ranges.is_empty()) {
+            tip(mut l, false, "Subtitle ${i + 1} is left out", if p.ranges.is_empty() { "It is made of pictures, and ${p.muxer.name} holds only text subtitles." } else { "It is made of pictures, which can't be cut." }, .Container)
+        }
+    }
+    if !p.muxer.cover.is_empty() && p.muxer.name.contains("mkvmerge") {
+        let b = rip.files.base(p.muxer.cover)
+        let x = rip.files.ext(p.muxer.cover)
+        if !(b == "cover" || b == "small_cover" || b == "cover_land" || b == "small_cover_land") || !(x == "jpg" || x == "png") { tip(mut l, true, "Cover name", "Matroska covers must be named cover, small_cover, cover_land or small_cover_land and be JPG or PNG.", .Container) }
+    }
+    if !p.muxer.tags_file.is_empty() && !p.muxer.tags.is_empty() { tip(mut l, false, "Tags are set twice", "There is a tag file and a tag list. The file is ignored.", .Container) }
+
+    let mod_ = std.num.max(p.opts.output_mod, 1)
+    if p.encoder != "copy" && (p.width % mod_ != 0 || p.height % mod_ != 0) { tip(mut l, !p.opts.output_mod_ignorable, "Invalid output size", "${p.width}x${p.height} is not divisible by $mod_.", .Resize) }
+    if (p.crop.left + p.crop.right >= p.video().width || p.crop.top + p.crop.bottom >= p.video().height) && p.video().width > 0 { tip(mut l, true, "Crop too large", "Nothing of the picture is left.", .Crop) }
+    let err = rip.calc.ar_error(p)
+    if p.filter_on("Resize") && p.opts.warn_ar_error && std.f64.abs(err) > p.opts.max_ar_error { tip(mut l, false, "Aspect ratio error", "The picture shape is off by ${rip.enc.fixed(err, 1)} %. Change the size, or dismiss this to encode it anamorphic.", .Resize) }
+    if p.encoder == "copy" && (p.filter_on("Crop") || p.filter_on("Resize")) { tip(mut l, false, "Filters are ignored", "Copying the video leaves it as it is. Filters don't apply.", .Filters) }
+    if p.encoder == "copy" && !p.ranges.is_empty() && !p.muxer.name.contains("mkvmerge") { tip(mut l, true, "Cuts need encoding", "Without encoding, only mkvmerge can cut.", .Container) }
+    if p.encoder == "svtav1_essential" && p.out_bits != 10 { tip(mut l, true, "Bit depth", "This encoder needs 10 bit video. Add a filter that converts it.", .Filters) }
+    if p.encoder == "x265" && !e.str("DolbyVisionRpu").trim().is_empty() && (e.num("VbvBufSize") < 1.0 || e.num("VbvMaxRate") < 1.0) { tip(mut l, true, "Dolby Vision", "Dolby Vision needs VBV Bufsize and VBV Maxrate.", .Encoder) }
+    if !p.muxer.timestamps.is_empty() && !p.ranges.is_empty() { tip(mut l, false, "Timestamps don't fit", "The video is cut, so the source's timestamps no longer match.", .Container) }
+    if !rip.enc.quality_mode(e, p.encoder) && p.compressibility > 0.0 {
+        let aim = if e.has("CompCheckAimedQuality") { e.num("CompCheckAimedQuality") } else { 50.0 }
+        let q = rip.calc.percent(p)
+        if q < aim - 20.0 || q > aim + 20.0 { tip(mut l, false, "Quality", "The estimated quality is ${rip.enc.round_even(q)} %, aimed at ${rip.enc.round_even(aim)} %. Change the size, bitrate or resolution.", .CompCheck) }
+    }
+    if target_exists { tip(mut l, false, "Target exists", "${rip.files.name(p.target)} already exists and will be overwritten.", .Target) }
+    if p.opts.remind_crop && !p.crop.any() { tip(mut l, false, "Crop", "Check whether the picture has black bars.", .Crop) }
+    if p.opts.remind_filters { tip(mut l, false, "Filters", "Check the filter setup.", .Filters) }
+    if p.opts.remind_cut && p.ranges.is_empty() { tip(mut l, false, "Cut", "Open the preview if you want to cut the video.", .Preview) }
+    if p.opts.remind_comp_check && p.compressibility == 0.0 && !rip.enc.quality_mode(e, p.encoder) && e.has("CompCheck") { tip(mut l, false, "Compressibility check", "Run the compressibility check to find a good bitrate.", .CompCheck) }
+
+    let left: Vec<Tip> = []
+    for want_block in [true, false] { for t in l { if t.block == want_block && (t.block || !p.skipped.contains(t.title)) { left.push(t.clone()) } } }
+    left
+}
+
+pub fn blocked(l: Vec<Tip>) -> bool { for t in l { if t.block { return true } }; false }

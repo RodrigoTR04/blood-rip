@@ -1,0 +1,366 @@
+/// Opening a source: probing, picking tracks, cropping and naming the target.
+namespace rip.source
+
+@derive(Show, Eq) pub enum OpenError { NoVideo { path: str }, Probe { why: str }, Folder { path: str } }
+
+/// Orders streams by a preference list such as `eng und all`.
+pub fn preferred(list: Vec<rip.media.Stream>, prefs: str) -> Vec<rip.media.Stream> {
+    let out: Vec<rip.media.Stream> = []
+    let seen: Vec<u64> = []
+    for want in std.text.ascii_lower_str(prefs).replace(",", " ").split(" ") {
+        if want.is_empty() || want == "none" { continue }
+        for s in list {
+            if seen.contains(s.index) || !(want == "all" || same_lang(want, s.lang)) { continue }
+            seen.push(s.index)
+            out.push(s.clone())
+        }
+    }
+    out
+}
+
+const CODES: [(str, str, str); 22] = [
+    ("en", "eng", "eng"), ("de", "ger", "deu"), ("fr", "fre", "fra"), ("es", "spa", "spa"), ("it", "ita", "ita"), ("ja", "jpn", "jpn")
+    ("zh", "chi", "zho"), ("ko", "kor", "kor"), ("ru", "rus", "rus"), ("pt", "por", "por"), ("nl", "dut", "nld"), ("pl", "pol", "pol")
+    ("sv", "swe", "swe"), ("da", "dan", "dan"), ("fi", "fin", "fin"), ("no", "nor", "nor"), ("cs", "cze", "ces"), ("hu", "hun", "hun")
+    ("tr", "tur", "tur"), ("ar", "ara", "ara"), ("he", "heb", "heb"), ("el", "gre", "ell"),
+]
+/// Whether two language codes mean the same, as `de`, `ger` and `deu` do.
+pub fn same_lang(a: str, b: str) -> bool {
+    if a == b { return true }
+    for (x, y, z) in CODES { if (a == x || a == y || a == z) && (b == x || b == y || b == z) { return true } }
+    false
+}
+
+/// `de` as `ger`; anything unknown stays as it is.
+pub fn three_letters(s: str) -> str { for (a, b, c) in CODES { if s == a || s == c { return b.clone() } }; if s.is_empty() || s == "iv" { "und" } else { s.clone() } }
+
+pub fn track_of(file: str, s: rip.media.Stream, profile: str) -> rip.Track {
+    rip.Track {
+        file: file.clone(), stream: s.nth.to_i64(), lang: s.lang.clone(), title: s.title.clone(), default: s.default, forced: s.forced
+        codec: s.codec.clone(), channels: s.channels, rate: s.rate, bits: s.bits, source_kbps: s.bit_rate / 1000, profile: profile.clone()
+    }
+}
+
+fn subtitle_of(file: str, s: rip.media.Stream, media: rip.media.Media) -> rip.Subtitle {
+    rip.Subtitle { file: file.clone(), codec: s.codec.clone(), stream: s.nth.to_i64(), lang: s.lang.clone(), title: s.title.clone(), default: s.default, forced: s.forced, bytes: rip.enc.round_even(s.bit_rate.to_f64() / 8.0 * media.seconds).to_u64() }
+}
+
+/// The language in names like `film.eng.srt` or `film_de.srt`.
+pub fn lang_in(name: str) -> str {
+    let w = std.text.ascii_lower_str(name).replace("_", ".").replace(" ", ".").replace("-", ".").split(".")
+    for x in w { for (a, b, c) in CODES { if x == a || x == b || x == c { return b.clone() } } }
+    "und"
+}
+
+/// A name for the target that doesn't exist yet.
+pub fn free_target(dir: str, name: str, ext: str) -> str needs { std.sys.Fs } {
+    let path = rip.files.join(dir, "$name.$ext")
+    let n: u64 = 1
+    while rip.files.exists(path) {
+        path = rip.files.join(dir, "${name}_new${if n > 1 { "$n" } else { "" }}.$ext")
+        n += 1
+    }
+    path
+}
+
+/// The encoder's parameters with the project's values in them.
+pub fn params(p: rip.Project) -> rip.enc.Params {
+    let e = rip.enc.open(p.encoder)
+    let _ = e.restore(p.tool_pairs())
+    rip.enc.refresh_defaults(mut e, p.encoder)
+    e
+}
+pub fn store_params(mut p: rip.Project, e: rip.enc.Params) { p.values = rip.values_of(e.saved()) }
+
+/// Applies encoder switches to the project. Returns the ones the encoder doesn't have.
+pub fn import(mut p: rip.Project, line: str) -> Vec<str> {
+    let e = params(p)
+    let bad = rip.enc.import_line(mut e, p.encoder, line)
+    let id = rip.enc.bitrate_param(p.encoder)
+    if e.has(id) && !rip.enc.quality_mode(e, p.encoder) { p.bitrate = std.num.max(e.num(id), 1.0).to_u64(); p.fixed_bitrate = true }
+    store_params(mut p, e)
+    bad
+}
+
+/// Changes the encoder. The colours and HDR metadata of the source go along, and the container
+/// changes when it can't hold what the new encoder writes.
+pub fn use_encoder(mut p: rip.Project, id: str) {
+    if p.encoder != id { p.encoder = id.clone(); p.values = [] }
+    if p.source.is_empty() { return }
+    let e = params(p)
+    if p.opts.import_vui { rip.enc.take_colours(mut e, p.encoder, p.video()) }
+    rip.hdr.attach(p, mut e)
+    store_params(mut p, e)
+    fit_container(mut p, e)
+}
+pub fn fit_container(mut p: rip.Project, e: rip.enc.Params) { if p.encoder != "command" { p.muxer.name = rip.mux.fitting(p.muxer.name, rip.enc.out_ext(e, p.encoder, p.muxer.name)) } }
+
+/// The container's extension; without a container it is the encoder's.
+pub fn target_ext(p: rip.Project, e: rip.enc.Params) -> str {
+    if p.muxer.name == "Command Line" { return p.muxer.command_ext.clone() }
+    let x = rip.mux.ext(p.muxer.name)
+    if x.is_empty() { rip.enc.out_ext(e, p.encoder, p.muxer.name) } else { x }
+}
+
+/// Loads a project of ours or of StaxRip. The notes say what a StaxRip project lost on the way.
+pub fn load(path: str, s: rip.store.Settings) -> (rip.Project, Vec<str>) needs { std.sys.Process, std.sys.Fs } fails { rip.store.LoadError } {
+    if rip.files.ext(path) != "srip" { return (rip.store.load_project(path)?, []) }
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail rip.store.LoadError.Missing { path: path.clone() } }
+    let got = rip.srip.read(move data) catch { rip.srip.Bad { .. } => fail rip.store.LoadError.Damaged { path: path.clone() } }
+    let p = got.project.clone()
+    let notes = got.notes.clone()
+    let lost = rip.srip.relocate(mut p, path)
+    if !lost.is_empty() { notes.push("Not found on this computer: ${std.text.join(lost, ", ")}.") }
+    if rip.files.exists(p.source) {
+        let m: Option<rip.media.Media> = try rip.media.probe(s.tools.path("ffprobe"), p.source)
+        if m is .Some(x) { p.media = x.clone() }
+        let list = p.media.of(.Audio)
+        for i in 0..p.tracks.len() {
+            let k = if p.tracks[i].stream >= 0 { p.tracks[i].stream.to_u64() } else { 0 }
+            if p.tracks[i].file == p.source && k < list.len() { p.tracks[i].stream = k.to_i64(); p.tracks[i].codec = list[k].codec.clone(); p.tracks[i].bits = list[k].bits; if p.tracks[i].channels == 0 { p.tracks[i].channels = list[k].channels } }
+            else if p.tracks[i].codec.is_empty() { p.tracks[i].codec = rip.files.ext(p.tracks[i].file) }
+        }
+        let subs = p.media.of(.Subtitle)
+        for i in 0..p.subtitles.len() { if p.subtitles[i].stream >= 0 && p.subtitles[i].stream.to_u64() < subs.len() { p.subtitles[i].codec = subs[p.subtitles[i].stream.to_u64()].codec.clone() } }
+        refresh(mut p, s)
+    }
+    (p, notes)
+}
+
+/// Joins files that belong together next to the first one.
+pub fn merge(c: rip.runner.Ctx, files: Vec<str>, s: rip.store.Settings) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+    let out = free_target(rip.files.dir(files[0]), "${rip.files.base(files[0])}_merged", "mkv")
+    let list = "$out.ffconcat"
+    rip.store.save_text(list, rip.extras.concat_list(files)) catch { std.sys.IoError { .. } => fail rip.runner.StepError.Failed { title: "Merge", why: "Could not write beside the source." } }
+    let r = try rip.runner.run(c, rip.runner.Step { title: "Merge files", command: rip.extras.merge_command(files, out, list, s.tools), slot: 70, ok_until: if s.tools.has("mkvmerge") { 1 } else { 0 } })
+    let _: Option<()> = try std.sys.Fs.remove(list)
+    match r { .Ok(_) => out, .Err(e) => { let _: Option<()> = try std.sys.Fs.remove(out); fail e.clone() } }
+}
+
+/// Opens one source with everything around it: demuxer, HDR metadata and the user's events.
+pub fn open_full(c: rip.runner.Ctx, template: rip.Project, paths: Vec<str>, s: rip.store.Settings) -> (rip.Project, Vec<str>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { OpenError } {
+    let p = open(template, paths, s)?
+    let notes: Vec<str> = []
+    if rip.extras.choose(s.demuxers, p, s.tools) is .Some(d) {
+        let env = macro_env(p, s)
+        match try rip.runner.run(c, rip.runner.Step { title: d.name.clone(), command: rip.extras.demuxer_command(d, env), slot: 70, seconds: p.media.seconds }) {
+            .Ok(_) => {
+                let out = rip.macros.expand(env, d.output, .Plain)
+                if rip.files.exists(out) {
+                    if rip.files.ext(out) == "d2v" { p.source_index = out } else { let temp = p.temp_dir.clone(); let to = p.target.clone(); p = open(template, [out], s)?; p.temp_dir = temp; p.target = to }
+                } else { notes.push("${d.name} wrote no $out.") }
+            }
+            .Err(e) => notes.push("${d.name} failed: $e")
+        }
+    }
+    if p.opts.extract_hdr {
+        for n in rip.hdr.extract(c, mut p, s.tools) { notes.push(n.clone()) }
+        if !p.dv_file.is_empty() || !p.hdr10plus_file.is_empty() {
+            // The metadata knows the exact picture area; black bars only suggest it.
+            if p.opts.auto_crop { if rip.hdr.crop_of(rip.hdr.areas(c, p, s.tools)) is .Some(k) { apply_crop(mut p, k); refresh(mut p, s) } }
+            let e = params(p)
+            rip.hdr.attach(p, mut e)
+            for n in rip.hdr.drop_unsupported(c, p, mut e, s.tools) { notes.push(n.clone()) }
+            store_params(mut p, e)
+        }
+    }
+    let q = rip.job.hooks(c, p, s, "After Source Opened")
+    if q != p { p = q; refresh(mut p, s) }
+    (p, notes)
+}
+
+/// Reads files into a project made from `template`.
+pub fn open(template: rip.Project, paths: Vec<str>, settings: rip.store.Settings) -> rip.Project needs { std.sys.Process, std.sys.Fs } fails { OpenError } {
+    if paths.is_empty() { fail OpenError.Probe { why: "No file was given." } }
+    let p = rip.store.as_template(template)
+    let src = paths[0].clone()
+    let ffprobe = settings.tools.path("ffprobe")
+    p.media = rip.media.probe(ffprobe, src) catch {
+        rip.media.ProbeError.NotFound { path } => fail OpenError.Probe { why: "$path does not exist." }
+        rip.media.ProbeError.Unreadable { why } => fail OpenError.Probe { why }
+    }
+    let .Some(v) = p.media.video() else { fail OpenError.NoVideo { path: src } }
+    p.source = src.clone()
+    p.sources = paths.clone()
+    let dir = rip.files.dir(src)
+    let base = rip.files.base(src)
+    let root = if settings.temp_root.is_empty() { dir.clone() } else { settings.temp_root.clone() }
+    p.temp_dir = rip.files.join(root, "${base}_temp")
+    std.sys.Fs.make_dir_all(p.temp_dir) catch { std.sys.IoError { .. } => fail OpenError.Folder { path: p.temp_dir.clone() } }
+
+    let audio = preferred(p.media.of(.Audio), p.opts.preferred_audio)
+    for i in 0..std.num.min(audio.len(), p.opts.audio_tracks) {
+        let t = track_of(src, audio[i], p.opts.audio_profile)
+        t.default = i == 0
+        p.tracks.push(t)
+    }
+    for s in preferred(p.media.of(.Subtitle), p.opts.preferred_subtitles) { p.subtitles.push(subtitle_of(src, s, p.media)) }
+    for f in rip.files.list(dir) {
+        if !f.starts_with(base) || f == rip.files.name(src) { continue }
+        let full = rip.files.join(dir, f)
+        let rest = f[base.len()..f.len()].clone()
+        // `film2.srt` belongs to another film than `film.mkv`.
+        if !(rest.starts_with(".") || rest.starts_with("_") || rest.starts_with(" ") || rest.starts_with("-")) { continue }
+        if rip.files.is_subtitle(f) && rip.files.ext(f) != "idx" { p.subtitles.push(rip.Subtitle { file: full.clone(), lang: lang_in(rest), bytes: rip.files.size(full), forced: rest.contains("forced") }) }
+    }
+    p.muxer.title = p.media.title.clone()
+    p.width = v.width
+    p.height = v.height
+    if p.opts.auto_crop { if auto_crop(p, settings.tools) is .Some(c) { apply_crop(mut p, c) } }
+    if p.opts.auto_resize_pixels > 0 {
+        let (w, h) = rip.calc.fit_pixels(p, p.opts.auto_resize_pixels)
+        p.width = w
+        p.height = h
+        turn_on(mut p, "Resize")
+    }
+    let e = params(p)
+    if p.opts.import_vui { rip.enc.take_colours(mut e, p.encoder, v) }
+    store_params(mut p, e)
+    fit_container(mut p, e)
+    retarget(mut p, e)
+    refresh(mut p, settings)
+    p
+}
+
+pub fn turn_on(mut p: rip.Project, category: str) { if p.find_filter(category) is .Some(i) { p.filters[i].active = true } }
+
+/// Sets the crop and, unless the picture is resized, the output size.
+pub fn apply_crop(mut p: rip.Project, c: rip.Crop) {
+    p.crop = c
+    if p.find_filter("Crop") is .Some(i) { p.filters[i].active = c.any() }
+    else if c.any() {
+        for f in rip.script.defaults(p.engine) { if f.category == "Crop" { p.set_filter("Crop", f.name, f.script) } }
+    }
+    if !p.filter_on("Resize") { let (w, h) = p.cropped(); p.width = w; p.height = h }
+}
+
+/// Gives the target a name that is free and has the container's extension.
+pub fn retarget(mut p: rip.Project, e: rip.enc.Params) needs { std.sys.Fs } {
+    if p.source.is_empty() { return }
+    let ext = target_ext(p, e)
+    if !p.target.is_empty() { if rip.files.ext(p.target) != ext { p.target = "${rip.files.stem(p.target)}.$ext" }; return }
+    let dir = if p.opts.default_target_folder.trim().is_empty() { rip.files.dir(p.source) } else { p.opts.default_target_folder.trim() }
+    let env = rip.macros.Env { project: p.clone(), tools: rip.tools.Tools {} }
+    let own = if e.has("OverrideTargetFileName") && e.on("OverrideTargetFileName") { e.str("TargetFileName") } else { p.opts.default_target_name.clone() }
+    let name = rip.macros.expand(env, own, .Plain).trim()
+    p.target = free_target(dir, if rip.files.is_valid_name(name) { name } else { rip.files.base(p.source) }, ext)
+}
+
+/// Reads `crop=w:h:x:y` from ffmpeg's output.
+fn parse_crop(log: str, v: rip.media.Stream) -> Option<rip.Crop> {
+    let found: Option<rip.Crop> = .None
+    for l in log.lines() {
+        let at: Option<u64> = try l.find("crop=")
+        let .Some(i) = at else { continue }
+        let n = l[i + 5..l.len()].clone().split(" ")[0].clone().split(":")
+        if n.len() != 4 { continue }
+        let w = std.num.parse_i64(n[0]) ?? 0
+        let h = std.num.parse_i64(n[1]) ?? 0
+        let x = std.num.parse_i64(n[2]) ?? 0
+        let y = std.num.parse_i64(n[3]) ?? 0
+        // Black frames give negative or tiny areas.
+        if w <= 0 || h <= 0 || x < 0 || y < 0 || w * 4 < v.width.to_i64() || h * 4 < v.height.to_i64() { continue }
+        let r = v.width.to_i64() - w - x
+        let b = v.height.to_i64() - h - y
+        if r < 0 || b < 0 { continue }
+        found = .Some(rip.Crop { left: x.to_u64(), top: y.to_u64(), right: r.to_u64(), bottom: b.to_u64() })
+    }
+    found
+}
+
+/// Looks at 16 places in the film and keeps everything that is ever visible.
+pub fn auto_crop(p: rip.Project, tools: rip.tools.Tools) -> Option<rip.Crop> needs { std.sys.Process } {
+    let v = p.video()
+    let cmds: Vec<std.sys.Command> = []
+    let count: u64 = if p.media.seconds < 60.0 { 6 } else { 16 }
+    for i in 0..count {
+        let at = p.media.seconds * (i.to_f64() + 1.0) / (count.to_f64() + 1.0)
+        let c = std.sys.command(tools.path("ffmpeg"))
+        c.args = ["-hide_banner", "-nostats", "-threads", "2", "-ss", rip.enc.fixed(at, 3), "-i", p.source.clone(), "-map", "0:v:0", "-frames:v", "3", "-vf", "cropdetect=limit=0.094:round=2:skip=0:reset=1", "-an", "-sn", "-f", "null", "-"]
+        c.timeout_ns = 30000000000
+        cmds.push(c)
+    }
+    let outs = std.sys.run_batch(cmds, 4) catch { std.sys.IoError { .. } => return .None }
+    let best: Option<rip.Crop> = .None
+    for o in outs {
+        let .Some(c) = parse_crop(o.stderr, v) else { continue }
+        best = .Some(match best {
+            .None => c
+            .Some(b) => rip.Crop { left: std.num.min(b.left, c.left), top: std.num.min(b.top, c.top), right: std.num.min(b.right, c.right), bottom: std.num.min(b.bottom, c.bottom) }
+        })
+    }
+    // Chroma needs even offsets.
+    match best { .Some(b) => .Some(rip.Crop { left: b.left / 2 * 2, top: b.top / 2 * 2, right: b.right / 2 * 2, bottom: b.bottom / 2 * 2 }), .None => .None }
+}
+
+pub fn macro_env(p: rip.Project, s: rip.store.Settings) -> rip.macros.Env { rip.macros.Env { project: p.clone(), tools: s.tools.clone() } }
+
+/// The filter script with macros expanded.
+pub fn script_text(p: rip.Project, s: rip.store.Settings) -> str { rip.macros.expand(macro_env(p, s), rip.script.build(p), .Plain) }
+
+pub fn script_path(p: rip.Project) -> str { p.temp(".${rip.script.ext(p.engine)}") }
+
+pub fn no_decoder(codec: str) -> str { "This build of ffmpeg can't decode $codec. Distributions such as Fedora leave some decoders out; install the full ffmpeg, for example from RPM Fusion." }
+
+/// Runs the script for one frame to learn its size, rate and depth, or why it fails.
+pub fn refresh(mut p: rip.Project, s: rip.store.Settings) needs { std.sys.Process, std.sys.Fs } {
+    if p.source.is_empty() { return }
+    let v = p.video()
+    let text = script_text(p, s)
+    p.script_error = ""
+    let c = std.sys.command(s.tools.path("ffmpeg"))
+    if p.engine == .FFmpeg {
+        c.args = ["-hide_banner", "-loglevel", "error", "-i", p.source.clone(), "-map", "0:v:0"]
+        if !text.trim().is_empty() { c.args.push("-vf"); c.args.push(text.trim()) }
+        for a in ["-frames:v", "1", "-f", "yuv4mpegpipe", "-strict", "-1", "-"] { c.args.push(a.clone()) }
+    } else {
+        rip.store.save_text(script_path(p), text) catch { std.sys.IoError { .. } => { p.script_error = "Could not write the script to ${p.temp_dir}."; return } }
+        if p.engine == .VapourSynth { c.program = s.tools.path("vspipe"); c.args = ["--info", script_path(p), "-"] }
+        else { c.args = ["-hide_banner", "-loglevel", "error", "-f", "avisynth", "-i", script_path(p), "-frames:v", "1", "-f", "yuv4mpegpipe", "-strict", "-1", "-"] }
+    }
+    // The header is enough, so stop reading there instead of taking in a whole frame.
+    let out = std.sys.run_bytes(c, 4096) catch { std.sys.IoError { .. } => { p.script_error = "Could not start ${c.program}."; return } }
+    let err = std.text.from_utf8_lossy(out.stderr).trim()
+    if out.status != .Code(0) && !out.truncated {
+        p.script_error = if err.contains("no decoder found for") { no_decoder(v.codec) } else if err.contains("Unknown input format") { "This build of ffmpeg can't read AviSynth scripts. Use VapourSynth or FFmpeg filters, or an ffmpeg built with AviSynth+ support." } else if err.is_empty() { "The script gave no picture." } else { rip.runner.last_lines(err, 8) }
+        return
+    }
+    let head = std.text.from_utf8_lossy(out.stdout)
+    if p.engine == .VapourSynth { read_vspipe_info(mut p, head) }
+    else if rip.script.parse_y4m(head) is .Some((w, h, n, d, bits)) {
+        p.width = w
+        p.height = h
+        p.out_fps_num = n
+        p.out_fps_den = d
+        p.out_bits = bits
+        p.out_frames = frame_count(p, v)
+    } else { p.script_error = "The script gave no picture." }
+    let ext = rip.mux.ext(p.muxer.name)
+    if !p.fixed_bitrate { p.bitrate = rip.calc.bitrate_for_size(p, ext) } else { p.size = rip.calc.size_for_bitrate(p, ext) }
+}
+
+/// Frames after cutting, scaled when a filter changes the frame rate.
+fn frame_count(p: rip.Project, v: rip.media.Stream) -> u64 {
+    let kept = v.frames
+    if !p.ranges.is_empty() { kept = 0; for r in p.ranges { if r.end >= r.start { kept += r.end - r.start + 1 } } }
+    let f = v.fps()
+    if f <= 0.0 { return kept }
+    let k = p.out_fps() / f
+    if std.f64.abs(k - 1.0) < 0.0005 { kept } else { rip.enc.round_even(kept.to_f64() * k).to_u64() }
+}
+
+fn read_vspipe_info(mut p: rip.Project, text: str) {
+    for l in text.lines() {
+        let i = l.find(":") ?? 0
+        if i == 0 { continue }
+        let v = l[i + 1..l.len()].trim()
+        match l[0..i].clone() {
+            "Width" => p.width = std.num.parse_u64(v) ?? p.width
+            "Height" => p.height = std.num.parse_u64(v) ?? p.height
+            "Frames" => p.out_frames = std.num.parse_u64(v) ?? 0
+            "FPS" => { let (n, d) = rip.media.ratio(v.split(" ")[0]); p.out_fps_num = n; p.out_fps_den = d }
+            "Bits" => p.out_bits = std.num.parse_u64(v) ?? 8
+            _ => {}
+        }
+    }
+}

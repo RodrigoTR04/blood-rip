@@ -1,0 +1,307 @@
+/// The command line, shared by the window's worker and the stand-alone tool.
+namespace rip.cli
+
+const HELP: str = r##"blood-rip: video encoding front end
+
+  (none) | PROJECT            open the window
+  --compare FILE FILE...      open the window and compare videos
+  --disc PATH                 open the window with a disc's playlists
+  open FILE... [OPTIONS]      make a project file and print its path
+  encode FILE... [OPTIONS]    open, queue and encode
+  add PROJECT                 check a project and add it to the job list
+  process                     work through the job list
+  jobs                        show the job list and what is running
+  abort | skip | finish       stop now, skip this job, or stop after it
+  pause | resume              hold or continue the running programs
+  disc PATH                   list the playlists of a Blu-ray folder or image
+  batch FILE... [OPTIONS]     queue every file as a job of its own
+  do PROJECT COMMAND ARGS...  change a project; see `commands`
+  import PROJECT.srip         convert a StaxRip project and print the new path
+  demux FILE [FOLDER]         write every stream to a file of its own
+  gif | apng | thumbs FILE    make an animation or a sheet of thumbnails
+  update                      look for a new version
+  preview PROJECT             print the commands a project runs
+  check PROJECT               print what the assistant says
+  info FILE                   show what a file contains
+  encoders | templates | tools | filters | macros | commands
+  params ENCODER              list an encoder's parameters
+
+OPTIONS
+  -o FILE              target file
+  --template NAME      start from this template
+  --encoder ID         see `encoders`
+  --args "SWITCHES"    encoder switches, as in "--preset 6 --crf 28"
+  --bitrate KBIT       video bitrate
+  --size MIB           target size, sets the bitrate
+  --muxer NAME         as in "ffmpeg | MKV"
+  --audio PROFILE      Copy, None, AAC, Opus, ...
+  --crop L,T,R,B       crop by hand
+  --resize WxH         resize
+  --merge              join the files into one source
+  --playlist NAME      which playlist of a disc; the longest by default
+  --cut A-B[,C-D]      keep only these frames
+  --filter "CAT=CODE"  add a filter
+  --yes                ignore tips that can be dismissed
+"##
+
+struct Args { files: Vec<str>, opts: Vec<(str, str)>, yes: bool, merge: bool = false }
+
+fn parse(args: Vec<str>) -> Result<Args, str> {
+    let a = Args { files: [], opts: [], yes: false }
+    let i: u64 = 0
+    while i < args.len() {
+        let w = args[i].clone()
+        i += 1
+        if w == "--yes" { a.yes = true; continue }
+        if w == "--merge" { a.merge = true; continue }
+        if !w.starts_with("-") || w.len() < 2 { a.files.push(w); continue }
+        let known: Vec<str> = ["-o", "--template", "--encoder", "--args", "--bitrate", "--size", "--muxer", "--audio", "--crop", "--resize", "--cut", "--filter", "--playlist"]
+        if !known.contains(w) { return .Err("Unknown option $w.") }
+        if i >= args.len() { return .Err("$w needs a value.") }
+        a.opts.push((w, args[i].clone()))
+        i += 1
+    }
+    .Ok(a)
+}
+
+fn nums(s: str, sep: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in s.split(sep) { let n: Option<u64> = try std.num.parse_u64(x.trim()); if n is .Some(v) { out.push(v) } }
+    out
+}
+
+/// Settings with the tools searched again.
+pub fn settings(dir: str) -> rip.store.Settings needs { std.sys.Fs, std.sys.Env } {
+    let s = rip.store.load_settings(dir)
+    let before = s.tools.clone()
+    s.tools.scan(s.apps_dir)
+    // The worker takes its tool paths from the settings file.
+    if s.tools != before { let _: Option<()> = try rip.store.save_settings(dir, s) }
+    s
+}
+
+fn make(a: Args, dir: str, s: rip.store.Settings) -> Result<rip.Project, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let name = s.template.clone()
+    for (k, v) in a.opts { if k == "--template" { name = v.clone() } }
+    let base = rip.store.load_template(dir, name, s.tools)
+    for (k, v) in a.opts {
+        match k.clone() {
+            "--encoder" => { if !rip.enc.exists(v) { return .Err("There is no encoder $v. See `encoders`.") }; base.encoder = v.clone(); base.values = [] }
+            "--muxer" => { if !rip.files.is_one(rip.mux.NAMES, v) { return .Err("There is no container $v.") }; base.muxer.name = v.clone() }
+            "--audio" => { if !rip.files.is_one(rip.audio.PROFILES, v) { return .Err("There is no audio profile $v.") }; base.opts.audio_profile = v.clone() }
+            "--crop" => base.opts.auto_crop = false
+            _ => {}
+        }
+    }
+    let files: Vec<str> = []
+    let here = std.sys.Env.var("PWD") ?? "."
+    for f in a.files { files.push(if f.starts_with("/") { f.clone() } else { rip.files.join(here, f) }) }
+    let c = ctx(dir, s)
+    let what = ""
+    for (k, v) in a.opts { if k == "--playlist" { what = v.clone() } }
+    if a.merge && files.len() > 1 { match try rip.source.merge(c, files, s) { .Ok(f) => files = [f.clone()], .Err(e) => return .Err(step_error(e)) } }
+    let opened: Result<(rip.Project, Vec<str>), str> = if rip.bluray.is_disc(files[0]) {
+        if what.is_empty() {
+            match try rip.bluray.scan(files[0], "$dir/tasks/disc", s.tools) { .Ok(l) => { let u = rip.bluray.useful(l, 0.0); if !u.is_empty() { what = u[0].name.clone() } }, .Err(e) => return .Err(match e { .Read { why } => why.clone() }) }
+        }
+        match try open_disc(c, Task { project: base, files, what }, s) { .Ok(x) => .Ok(x.clone()), .Err(e) => .Err(e.why.clone()) }
+    } else { match try rip.source.open_full(c, base, [files[0].clone()], s) { .Ok(x) => .Ok(x.clone()), .Err(e) => .Err(open_error(e)) } }
+    let p = match opened {
+        .Ok((x, notes)) => { for n in notes { std.sys.Stdio.eprintln(n) }; x.clone() }
+        .Err(e) => return .Err(e.clone())
+    }
+    for (k, v) in a.opts {
+        match k.clone() {
+            "-o" => {
+                p.target = if v.starts_with("/") { v.clone() } else { rip.files.join(here, v) }
+                let chosen = false
+                for (x, _) in a.opts { if x == "--muxer" { chosen = true } }
+                let e = rip.source.params(p)
+                if !chosen && rip.files.ext(v) != rip.source.target_ext(p, e) {
+                    let n = rip.mux.for_ext(rip.files.ext(v), s.tools)
+                    if !n.is_empty() { p.muxer.name = n; rip.source.fit_container(mut p, e) }
+                }
+            }
+            "--args" => {
+                let bad = rip.source.import(mut p, v)
+                if !bad.is_empty() { return .Err("${rip.enc.title(p.encoder)} has no ${std.text.join(bad, ", ")}.") }
+            }
+            "--bitrate" | "--size" => { let set = s.clone(); if rip.commands.run(mut p, mut set, if k == "--size" { "set-size" } else { "set-bitrate" }, [v.clone()]) is .Some(why) { return .Err(why.clone()) } }
+            "--crop" => { let c = nums(v, ","); if c.len() != 4 { return .Err("--crop needs four numbers.") }; rip.source.apply_crop(mut p, rip.Crop { left: c[0], top: c[1], right: c[2], bottom: c[3] }) }
+            "--resize" => { let c = nums(v, "x"); if c.len() != 2 { return .Err("--resize needs WxH.") }; rip.source.turn_on(mut p, "Resize"); p.width = c[0]; p.height = c[1] }
+            "--cut" => for part in v.split(",") { let c = nums(part, "-"); if c.len() != 2 || c[1] < c[0] { return .Err("--cut needs ranges such as 100-200.") }; p.ranges.push(rip.Range { start: c[0], end: c[1] }) }
+            "--filter" => {
+                let i = v.find("=") ?? 0
+                if i == 0 { return .Err("--filter needs CATEGORY=CODE.") }
+                p.filters.push(rip.Filter { category: v[0..i].clone(), name: "Custom", script: v[i + 1..v.len()].clone() })
+            }
+            _ => {}
+        }
+    }
+    rip.source.refresh(mut p, s)
+    .Ok(p)
+}
+
+fn say(s: str) needs { std.sys.Stdio } { let _: Option<()> = try std.sys.Stdio.write_out(std.bytes.of_str("$s\n").view_of()) }
+
+fn tips(p: rip.Project, s: rip.store.Settings) -> Vec<rip.assistant.Tip> needs { std.sys.Fs } { rip.assistant.check(p, rip.source.params(p), s.tools, rip.files.exists(p.target)) }
+
+pub fn playlist_text(p: rip.bluray.Playlist) -> str {
+    let t: Vec<str> = []
+    for x in p.tracks { t.push(if x.lang == "und" { x.codec.clone() } else { "${x.codec} ${x.lang}" }) }
+    "${p.name}   ${rip.calc.clock(p.seconds)}   ${p.clips.len()} clips   ${p.chapters.len()} chapters   ${std.text.join(t, ", ")}"
+}
+
+/// Where a project is saved when it becomes a job.
+pub fn job_path(p: rip.Project) -> str { p.temp(".brip") }
+
+/// Sends a signal to everything the worker runs.
+pub fn signal_all(dir: str, name: str) needs { std.sys.Process, std.sys.Fs } {
+    for f in rip.files.list("$dir/status") {
+        let st: Option<rip.runner.Status> = try std.json.decode<rip.runner.Status>(rip.store.read_text("$dir/status/$f") ?? "")
+        let .Some(x) = st else { continue }
+        // The status file may be old; a process group of 0 or 1 must never be signalled.
+        if x.pid < 2 { continue }
+        let c = std.sys.command("kill")
+        c.args = ["-$name", "--", "-${x.pid}"]
+        let _: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+    }
+}
+
+/// Runs one command and returns the exit status.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    if args.is_empty() || args[0] == "help" || args[0] == "--help" || args[0] == "-h" { say(HELP); return 0 }
+    let dir = rip.store.config_dir()
+    let rest = args.slice(1, args.len())
+    // Projects remember their files, so a relative name must not depend on where we were started.
+    if rest.len() > 0 && !rest[0].starts_with("/") && !rest[0].starts_with("-") { let f = rip.files.join(std.sys.Env.var("PWD") ?? ".", rest[0]); if rip.files.exists(f) { rest[0] = f } }
+    match args[0].clone() {
+        "--version" => { say("blood-rip ${rip.VERSION}"); return 0 }
+        "encoders" => { let s = settings(dir); for (id, title, tool) in rip.enc.CATALOG { say("$id\t$title\t${if s.tools.has(tool) { "installed" } else { "$tool is missing" }}") }; return 0 }
+        "templates" => { for t in rip.store.templates(dir) { say(t) }; return 0 }
+        "commands" => { for (n, w, h) in rip.commands.LIST { say("$n $w\t$h") }; return 0 }
+        "update" => { say(rip.extras.check_update(settings(dir).update_repo, settings(dir).tools)); return 0 }
+        "disc" => {
+            if rest.is_empty() { std.sys.Stdio.eprintln("Name a disc."); return 2 }
+            match try rip.bluray.scan(rest[0], "$dir/tasks/disc", settings(dir).tools) {
+                .Ok(l) => { for p in rip.bluray.useful(l, 0.0) { say(playlist_text(p)) }; return 0 }
+                .Err(e) => { std.sys.Stdio.eprintln(match e { .Read { why } => why.clone() }); return 1 }
+            }
+        }
+        "import" => {
+            if rest.is_empty() { std.sys.Stdio.eprintln("Name a project."); return 2 }
+            let (p, notes) = rip.source.load(rest[0], settings(dir)) catch { rip.store.LoadError.Missing { path } | rip.store.LoadError.Damaged { path } => { std.sys.Stdio.eprintln("$path is missing, damaged, or not a project."); return 1 } }
+            for n in notes { std.sys.Stdio.eprintln(n) }
+            let to = "${rip.files.stem(rest[0])}.brip"
+            let ok: Option<()> = try rip.store.save_project(to, p)
+            if ok.is_none() { std.sys.Stdio.eprintln("Could not write $to."); return 1 }
+            say(to)
+            return 0
+        }
+        "do" => {
+            if rest.len() < 2 { std.sys.Stdio.eprintln("Name a project and a command. See `commands`."); return 2 }
+            let p = rip.store.load_project(rest[0]) catch { rip.store.LoadError.Missing { .. } | rip.store.LoadError.Damaged { .. } => { std.sys.Stdio.eprintln("${rest[0]} is not a project."); return 1 } }
+            let s = settings(dir)
+            if rest[1] == "get" { for m in rest.slice(2, rest.len()) { say(rip.macros.value(rip.job.env_of(p, rip.source.params(p), s, dir), m) ?? "") }; return 0 }
+            let before = s.clone()
+            if rip.commands.run(mut p, mut s, rest[1], rest.slice(2, rest.len())) is .Some(why) { std.sys.Stdio.eprintln(why); return 1 }
+            rip.source.refresh(mut p, s)
+            let ok: Option<()> = try rip.store.save_project(rest[0], p)
+            if s != before { let _: Option<()> = try rip.store.save_settings(dir, s) }
+            if ok.is_none() { std.sys.Stdio.eprintln("Could not write ${rest[0]}."); return 1 }
+            return 0
+        }
+        "gif" | "apng" | "thumbs" | "demux" => {
+            if rest.is_empty() { std.sys.Stdio.eprintln("Name a file."); return 2 }
+            let t = Task { project: rip.Project {}, files: rest.clone(), what: args[0].clone() }
+            let kind = if args[0] == "thumbs" || args[0] == "demux" { args[0].clone() } else { "animate" }
+            if kind == "demux" { if t.files.len() < 2 { t.files.push(rip.files.dir(rest[0])) }; let all: Vec<str> = []; for i in 0..100u64 { all.push("$i") }; t.what = std.text.join(all, " ") }
+            let from = "$dir/tasks/cli.in"
+            let ok: Option<()> = try rip.store.save_text(from, std.json.encode(t))
+            if ok.is_none() { return 1 }
+            let r = task(kind, from, "$dir/tasks/cli.out", settings(dir), dir)
+            let back: Option<Task> = try std.json.decode<Task>(rip.store.read_text("$dir/tasks/cli.out") ?? "")
+            for f in ["cli.in", "cli.out"] { let _: Option<()> = try std.sys.Fs.remove("$dir/tasks/$f") }
+            if back is .Some(b) { for n in b.notes { say(n) }; if !b.error.is_empty() { std.sys.Stdio.eprintln(b.error); return 1 } }
+            return r
+        }
+        "macros" => { for (n, h) in rip.macros.HELP { say("%$n%\t$h") }; return 0 }
+        "tools" => { let s = settings(dir); for (n, _, h) in rip.tools.CATALOG { say("$n\t${if s.tools.has(n) { s.tools.path(n) } else { "-" }}\t$h") }; return 0 }
+        "filters" => { for e in [rip.Engine.FFmpeg, rip.Engine.AviSynth, rip.Engine.VapourSynth] { for f in rip.script.profiles(e) { say("${e.name()}\t${f.category}\t${f.name}") } }; return 0 }
+        "abort" | "skip" | "finish" => { signal_all(dir, "CONT"); rip.runner.ask(dir, args[0]); return 0 }
+        "pause" => { signal_all(dir, "STOP"); return 0 }
+        "resume" => { signal_all(dir, "CONT"); return 0 }
+        "params" => {
+            if rest.is_empty() || !rip.enc.exists(rest[0]) { std.sys.Stdio.eprintln("Name an encoder. See `encoders`."); return 2 }
+            for d in rip.enc.open(rest[0]).defs {
+                if d.kind == .Line { continue }
+                say("${d.path}\t${d.text}\t${std.text.join(d.all_switches(), " ")}\t${if d.options.is_empty() { "" } else { std.text.join(d.options, " | ") }}")
+            }
+            return 0
+        }
+        "jobs" => {
+            for j in rip.store.jobs(dir) { say("${j.state}\t${j.name}\t${j.path}${if j.error.is_empty() { "" } else { "\n${j.error}" }}") }
+            for f in rip.files.list("$dir/status") {
+                let st: Option<rip.runner.Status> = try std.json.decode<rip.runner.Status>(rip.store.read_text("$dir/status/$f") ?? "")
+                if st is .Some(x) { say("${rip.enc.fixed(x.percent, 1)} %\t${x.title}\t${x.line}") }
+            }
+            return 0
+        }
+        "_task" => return if rest.len() == 3 { task(rest[0], rest[1], rest[2], settings(dir), dir) } else { 2 }
+        "process" => { let _ = settings(dir); return process(dir) }
+        "info" => {
+            if rest.is_empty() { std.sys.Stdio.eprintln("Name a file."); return 2 }
+            match try rip.media.probe(settings(dir).tools.path("ffprobe"), rest[0]) {
+                .Ok(m) => { say(std.json.format_pretty(std.json.encode(m)) ?? ""); return 0 }
+                .Err(e) => { std.sys.Stdio.eprintln("$e"); return 1 }
+            }
+        }
+        "batch" => {
+            let a = match parse(rest) { .Ok(x) => x.clone_args(), .Err(e) => { std.sys.Stdio.eprintln(e); return 2 } }
+            let s = settings(dir)
+            let bad: u8 = 0
+            for f in a.files {
+                let one = a.clone_args()
+                one.files = [f.clone()]
+                match make(one, dir, s) { .Ok(p) => if queue(dir, p, s) is .Some(why) { std.sys.Stdio.eprintln("$f: $why"); bad = 1 } else { say(rip.files.base(p.target)) }, .Err(e) => { std.sys.Stdio.eprintln("$f: $e"); bad = 1 } }
+            }
+            return bad
+        }
+        "open" | "encode" => {
+            let a = match parse(rest) { .Ok(x) => x.clone_args(), .Err(e) => { std.sys.Stdio.eprintln(e); return 2 } }
+            if a.files.is_empty() { std.sys.Stdio.eprintln("Name a file."); return 2 }
+            let s = settings(dir)
+            let p = match make(a, dir, s) { .Ok(x) => x.clone(), .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
+            let path = job_path(p)
+            rip.store.save_project(path, p) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not write $path."); return 1 } }
+            if args[0] == "open" { say(path); return 0 }
+            return add(dir, path, p, s, a.yes, true)
+        }
+        "add" | "preview" | "check" => {
+            if rest.is_empty() { std.sys.Stdio.eprintln("Name a project."); return 2 }
+            let s = settings(dir)
+            let (p, _) = rip.source.load(rest[0], s) catch { rip.store.LoadError.Missing { .. } | rip.store.LoadError.Damaged { .. } => { std.sys.Stdio.eprintln("${rest[0]} is not a project."); return 1 } }
+            if args[0] == "preview" { say(rip.job.preview(p, s, dir)); return 0 }
+            if args[0] == "check" { let l = tips(p, s); for t in l { say("${if t.block { "FIX " } else { "NOTE" }}\t${t.title}\t${t.text}") }; return if rip.assistant.blocked(l) { 1 } else { 0 } }
+            return add(dir, rest[0], p, s, rest.contains("--yes"), false)
+        }
+        x => { std.sys.Stdio.eprintln("There is no command $x. See `help`."); return 2 }
+    }
+}
+
+fn Args.clone_args(a: Args) -> Args { Args { files: a.files.clone(), opts: a.opts.clone(), yes: a.yes, merge: a.merge } }
+
+fn add(dir: str, path: str, p: rip.Project, s: rip.store.Settings, yes: bool, start: bool) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let l = tips(p, s)
+    for t in l { std.sys.Stdio.eprintln("${if t.block { "FIX " } else { "NOTE" }} ${t.title}: ${t.text}") }
+    if rip.assistant.blocked(l) || (!l.is_empty() && !yes) { std.sys.Stdio.eprintln(if rip.assistant.blocked(l) { "Not added." } else { "Not added. Use --yes to ignore these notes." }); return 1 }
+    rip.store.add_job(dir, rip.files.base(p.target), path) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not write the job list."); return 1 } }
+    if start { process(dir) } else { 0 }
+}
+
+/// Works through the queue and prints what failed.
+pub fn process(dir: str) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let bad = rip.job.run_queue(dir, true) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Another worker is already running, or $dir can't be written."); return 1 } }
+    for j in rip.store.jobs(dir) { if j.state == "Failed" { std.sys.Stdio.eprintln("${j.name}: ${j.error}") } }
+    if bad > 0 { 1 } else { 0 }
+}

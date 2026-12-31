@@ -1,0 +1,223 @@
+/// Dolby Vision and HDR10+ metadata: taking it out of the source and fitting it to the output.
+namespace rip.hdr
+
+@derive(Eq, Show) pub struct Preset { pub id: u64, pub left: u64, pub right: u64, pub top: u64, pub bottom: u64 }
+@derive(Eq, Show) pub struct Edit { pub start: u64, pub end: u64, pub id: u64 }
+/// Which part of the picture is active, by frame range (Dolby Vision "level 5").
+@derive(Eq, Show) pub struct Areas { pub presets: Vec<Preset> = [], pub edits: Vec<Edit> = [] }
+
+fn get(v: std.json.Value, k: str) -> Option<std.json.Value> { let r: Option<std.json.Value> = try v.get(k); r }
+fn uint(v: std.json.Value, k: str) -> u64 { match get(v, k) { .Some(x) => x.as_u64() ?? 0, .None => 0 } }
+
+/// Reads what `dovi_tool export --data level5=...` writes.
+pub fn parse_areas(json: str) -> Areas {
+    let a = Areas {}
+    let d: Option<std.json.Value> = try std.json.decode<std.json.Value>(json)
+    let .Some(top) = d else { return a }
+    let v = get(top, "active_area") ?? top
+    if get(v, "presets") is .Some(l) {
+        let i: u64 = 0
+        while true {
+            let x: Option<std.json.Value> = try l.at(i)
+            let .Some(q) = x else { break }
+            a.presets.push(Preset { id: uint(q, "id"), left: uint(q, "left"), right: uint(q, "right"), top: uint(q, "top"), bottom: uint(q, "bottom") })
+            i += 1
+        }
+    }
+    if get(v, "edits") is .Some(e) {
+        if e is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let k = keys[i].clone()
+                let x = values[i].clone()
+                let p = k.split("-")
+                let s: Option<u64> = try std.num.parse_u64(p[0])
+                let t: Option<u64> = if p.len() > 1 { try std.num.parse_u64(p[1]) } else { s }
+                match (s, t) { (.Some(from), .Some(to)) => a.edits.push(Edit { start: from, end: to, id: x.as_u64() ?? 0 }), _ => {} }
+            }
+        }
+    }
+    a.edits.sort_by { x, y => x.start.cmp(y.start) }
+    a
+}
+
+/// The crop that cuts into no scene's active picture. Logos and credits at both ends don't count.
+pub fn crop_of(a: Areas) -> Option<rip.Crop> {
+    if a.edits.is_empty() || a.presets.is_empty() { return .None }
+    let last: u64 = 0
+    for e in a.edits { last = std.num.max(last, e.end) }
+    let edge = std.num.min(1000, last / 10)
+    let best: Option<rip.Crop> = .None
+    for e in a.edits {
+        if e.end < edge || e.start > last - edge { continue }
+        for p in a.presets {
+            if p.id != e.id { continue }
+            let c = match best { .Some(b) => rip.Crop { left: std.num.min(b.left, p.left), right: std.num.min(b.right, p.right), top: std.num.min(b.top, p.top), bottom: std.num.min(b.bottom, p.bottom) }, .None => rip.Crop { left: p.left, right: p.right, top: p.top, bottom: p.bottom } }
+            best = .Some(c)
+        }
+    }
+    best
+}
+
+fn less(x: u64, y: u64) -> u64 { if x > y { x - y } else { 0 } }
+fn k(v: u64, n: u64, d: u64) -> u64 { if d == 0 { v } else { (v * n + d / 2) / d } }
+
+/// The editor file that sets the profile and moves the active area to where it is after cropping and resizing.
+pub fn edit_json(a: Areas, mode: u64, c: rip.Crop, num: u64, den: u64) -> str {
+    let p: Vec<str> = []
+    for x in a.presets {
+        p.push("{\"id\":${x.id},\"left\":${k(less(x.left, c.left), num, den)},\"right\":${k(less(x.right, c.right), num, den)},\"top\":${k(less(x.top, c.top), num, den)},\"bottom\":${k(less(x.bottom, c.bottom), num, den)}}")
+    }
+    let e: Vec<str> = []
+    for x in a.edits { e.push("\"${x.start}-${x.end}\":${x.id}") }
+    let area = if p.is_empty() { "" } else { ",\"active_area\":{\"crop\":false,\"presets\":[${std.text.join(p, ",")}],\"edits\":{${std.text.join(e, ",")}}}" }
+    "{\"mode\":$mode$area}"
+}
+
+/// The frames that are *not* kept, as `["0-9","100-199"]`.
+pub fn removed(ranges: Vec<rip.Range>, frames: u64) -> str {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    for r in ranges {
+        if r.start > at { out.push("\"$at-${r.start - 1}\"") }
+        at = std.num.max(at, r.end + 1)
+    }
+    if at < frames { out.push("\"$at-${frames - 1}\"") }
+    // hdr10plus_tool applies ranges one after the other to what is left, so the last has to come first.
+    out.reverse()
+    "{\"remove\":[${std.text.join(out, ",")}]}"
+}
+
+fn step(c: rip.runner.Ctx, title: str, command: str, seconds: f64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } { rip.runner.run(c, rip.runner.Step { title: title.clone(), command: command.clone(), slot: 60, seconds })? }
+
+fn hevc_feed(p: rip.Project, t: rip.tools.Tools) -> str { "${rip.enc.esc(t.path("ffmpeg"))} -hide_banner -probesize 50M -i ${rip.enc.esc(p.source)} -map 0:v:0 -c:v copy -bsf:v hevc_mp4toannexb -f hevc - | " }
+
+/// Extracts the metadata of a newly opened source. Returns what could not be done.
+pub fn extract(c: rip.runner.Ctx, mut p: rip.Project, t: rip.tools.Tools) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let notes: Vec<str> = []
+    let v = p.video()
+    if v.codec != "hevc" { return notes }
+    if v.dv_profile > 0 && !rip.files.exists(p.dv_file) {
+        let out = rip.files.join(p.temp_dir, "HDRDVmetadata.rpu")
+        if !t.has("dovi_tool") { notes.push("The source has Dolby Vision. Install dovi_tool to keep it.") }
+        else {
+            if !rip.files.exists(out) {
+                match try step(c, "Extract Dolby Vision metadata", "${hevc_feed(p, t)}${rip.enc.esc(t.path("dovi_tool"))} extract-rpu - -o ${rip.enc.esc(out)}", p.media.seconds) {
+                    .Ok(log) => if log.contains("Discarding") || log.contains("Unexpected RPU") { let _: Option<()> = try std.sys.Fs.remove(out); notes.push("The Dolby Vision metadata is damaged and was not taken over.") }
+                    .Err(_) => { let _: Option<()> = try std.sys.Fs.remove(out); notes.push("Dolby Vision metadata could not be extracted.") }
+                }
+            }
+            if rip.files.size(out) > 100 { p.dv_file = out }
+        }
+    }
+    if v.hdr10plus && !rip.files.exists(p.hdr10plus_file) {
+        let out = rip.files.join(p.temp_dir, "HDR10PlusMetadata.json")
+        if !t.has("hdr10plus_tool") { notes.push("The source has HDR10+. Install hdr10plus_tool to keep it.") }
+        else {
+            if !rip.files.exists(out) { if (try step(c, "Extract HDR10+ metadata", "${hevc_feed(p, t)}${rip.enc.esc(t.path("hdr10plus_tool"))} extract -o ${rip.enc.esc(out)} -", p.media.seconds)).is_err() { let _: Option<()> = try std.sys.Fs.remove(out); notes.push("HDR10+ metadata could not be extracted.") } }
+            if rip.files.size(out) > 100 { p.hdr10plus_file = out }
+        }
+    }
+    notes
+}
+
+pub fn areas(c: rip.runner.Ctx, p: rip.Project, t: rip.tools.Tools) -> Areas needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !rip.files.exists(p.dv_file) || !t.has("dovi_tool") { return Areas {} }
+    let out = "${rip.files.stem(p.dv_file)}_L5.json"
+    if !rip.files.exists(out) { let _: Option<str> = try step(c, "Read the active picture area", "${rip.enc.esc(t.path("dovi_tool"))} export -i ${rip.enc.esc(p.dv_file)} --data ${rip.enc.esc("level5=$out")}", 0.0) }
+    parse_areas(rip.store.read_text(out) ?? "")
+}
+
+/// The parameter that takes a metadata file, whatever this encoder calls it.
+pub fn param(e: rip.enc.Params, switches: Vec<str>) -> str {
+    for d in e.defs { if d.kind == .Str { for s in switches { if d.all_switches().contains(s) { return d.id.clone() } } } }
+    ""
+}
+const DV: [str; 1] = ["--dolby-vision-rpu"]
+const PLUS: [str; 2] = ["--dhdr10-info", "--hdr10plus-json"]
+fn list(x: [str]) -> Vec<str> { let o: Vec<str> = []; for s in x { o.push(s.clone()) }; o }
+
+/// The profile the output gets: 5 stays, 7 and 8 become 8.1, and 8.4 with HLG.
+pub fn profile(v: rip.media.Stream, av1: bool) -> str {
+    match v.dv_profile { 5 => if av1 { "10.0" } else { "5" }, 7 | 8 => if v.transfer == "arib-std-b67" { if av1 { "10.4" } else { "8.4" } } else if av1 { "10.1" } else { "8.1" }, _ => "" }
+}
+
+/// Points a new project's encoder at the metadata files.
+pub fn attach(p: rip.Project, mut e: rip.enc.Params) {
+    let dv = param(e, list(DV))
+    if !dv.is_empty() && !p.dv_file.is_empty() && e.str(dv).is_empty() {
+        let av1 = e.has("Codec") && e.value_text("Codec") == "av1"
+        let _ = rip.enc.import_line(mut e, p.encoder, "--output-depth 10 --dolby-vision-profile ${profile(p.video(), av1)}")
+        e.set_str(dv, p.dv_file)
+        // x265 refuses Dolby Vision without VBV limits. These are the most that HEVC levels 4.1 and 5 allow.
+        if p.encoder == "x265" {
+            let (w, h) = (p.width, p.height)
+            let most = if w * h <= 1280 * 720 { 20000.0 } else if w * h <= 1920 * 1088 { 50000.0 } else { 100000.0 }
+            for k in ["VbvBufSize", "VbvMaxRate"] { if e.num(k) < 1.0 { e.set_num(k, most) } }
+        }
+    }
+    let plus = param(e, list(PLUS))
+    if !plus.is_empty() && !p.hdr10plus_file.is_empty() && e.str(plus).is_empty() { e.set_str(plus, p.hdr10plus_file) }
+}
+
+/// Some builds of the SVT-AV1 variants lack Dolby Vision or HDR10+ and stop at the switches for them.
+/// Takes those switches out and says so.
+pub fn drop_unsupported(c: rip.runner.Ctx, p: rip.Project, mut e: rip.enc.Params, t: rip.tools.Tools) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let notes: Vec<str> = []
+    if !p.encoder.starts_with("svtav1") { return notes }
+    let help = ""
+    for (switches, file, what) in [(list(DV), p.dv_file.clone(), "Dolby Vision"), (list(PLUS), p.hdr10plus_file.clone(), "HDR10+")] {
+        let id = param(e, switches)
+        if id.is_empty() || file.is_empty() || e.str(id) != file { continue }
+        let tool = rip.enc.tool(p.encoder)
+        if help.is_empty() { let h: Option<str> = try step(c, "Read the encoder's switches", "${rip.enc.esc(t.path(tool))} --help; true", 0.0); help = h ?? "" }
+        if help.is_empty() || help.contains(e.sw(id)) { continue }
+        e.set_str(id, "")
+        rip.runner.append(c.log, "This build of $tool has no $what support, so the output won't have it.\n")
+        notes.push("This build of $tool has no $what support, so the output won't have it.")
+    }
+    notes
+}
+
+/// Before encoding: fits the metadata to the crop, the new size and the cuts.
+pub fn prepare(c: rip.runner.Ctx, p: rip.Project, mut e: rip.enc.Params, t: rip.tools.Tools) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+    let _ = drop_unsupported(c, p, mut e, t)
+    let dv = param(e, list(DV))
+    if !dv.is_empty() && !p.dv_file.is_empty() && e.str(dv) == p.dv_file {
+        // The codec may have changed since the metadata was attached, and H.265 and AV1 have their own profiles.
+        if e.has("Codec") {
+            let av1 = e.value_text("Codec") == "av1"
+            let id = if av1 { "DolbyVisionProfileAV1" } else { "DolbyVisionProfileH265" }
+            if e.has(id) && e.sel(id) == 0 { let _ = rip.enc.import_line(mut e, p.encoder, "--dolby-vision-profile ${profile(p.video(), av1)}") }
+        }
+        let tool = rip.enc.esc(t.path("dovi_tool"))
+        let a = areas(c, p, t)
+        let (cw, _) = p.cropped()
+        let conf = p.temp("_dv.json")
+        let out = p.temp("_dv.rpu")
+        let mode: u64 = if p.video().dv_profile == 7 { 2 } else { 0 }
+        save(conf, edit_json(a, mode, if p.filter_on("Crop") { p.crop } else { rip.Crop {} }, p.width, cw))?
+        let _ = step(c, "Fit Dolby Vision metadata", "$tool editor -i ${rip.enc.esc(p.dv_file)} -j ${rip.enc.esc(conf)} -o ${rip.enc.esc(out)}", 0.0)?
+        if !p.ranges.is_empty() {
+            let cut = p.temp("_dvcut.rpu")
+            save(conf, removed(p.ranges, rpu_frames(step(c, "Read Dolby Vision metadata", "$tool info -s -i ${rip.enc.esc(out)}", 0.0)?)))?
+            let _ = step(c, "Cut Dolby Vision metadata", "$tool editor -i ${rip.enc.esc(out)} -j ${rip.enc.esc(conf)} -o ${rip.enc.esc(cut)}", 0.0)?
+            out = cut
+        }
+        e.set_str(dv, out)
+    }
+    let plus = param(e, list(PLUS))
+    if !plus.is_empty() && !p.hdr10plus_file.is_empty() && e.str(plus) == p.hdr10plus_file && !p.ranges.is_empty() {
+        let conf = p.temp("_hdr10plus_edit.json")
+        let out = p.temp("_hdr10plus.json")
+        save(conf, removed(p.ranges, p.video().frames))?
+        let _ = step(c, "Cut HDR10+ metadata", "${rip.enc.esc(t.path("hdr10plus_tool"))} editor ${rip.enc.esc(p.hdr10plus_file)} -j ${rip.enc.esc(conf)} -o ${rip.enc.esc(out)}", 0.0)?
+        e.set_str(plus, out)
+    }
+}
+fn save(path: str, text: str) needs { std.sys.Fs } fails { rip.runner.StepError } { rip.store.save_text(path, text) catch { std.sys.IoError { .. } => fail rip.runner.StepError.Failed { title: "HDR metadata", why: "Could not write $path." } } }
+
+/// Reads `Frames: 200` from `dovi_tool info -s`.
+pub fn rpu_frames(info: str) -> u64 {
+    for l in info.lines() { let t = l.trim(); if t.starts_with("Frames:") { return std.num.parse_u64(t[7..t.len()].trim()) ?? 0 } }
+    0
+}

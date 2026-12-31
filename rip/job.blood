@@ -1,0 +1,481 @@
+/// The worker: takes a project from its source to the finished file.
+namespace rip.job
+
+/// One audio track or video chunk; several run at once.
+enum Work { Audio { track: u64 }, Video { chunk: Option<rip.enc.Chunk>, slot: u64 } }
+
+/// What the parallel part hands back.
+struct Done { track: Option<u64>, file: str, error: Option<rip.runner.StepError> }
+
+fn failed(title: str, why: str) -> rip.runner.StepError { rip.runner.StepError.Failed { title: title.clone(), why: why.clone() } }
+
+/// The file the encoder writes before muxing.
+pub fn encoder_out(p: rip.Project, e: rip.enc.Params, tools: rip.tools.Tools) -> str {
+    if p.muxer.name == "No Muxing" { return p.target.clone() }
+    let x = rip.enc.out_ext(e, p.encoder, p.muxer.name)
+    // Without a program that adds timestamps to raw streams, NVEncC and QSVEncC write MKV themselves.
+    if rip.mux.needs_times(p.muxer.name, x) && rip.mux.timer(x, tools).is_empty() && writes_mkv(p.encoder) { x = "mkv" }
+    p.temp("_out.$x")
+}
+pub fn writes_mkv(id: str) -> bool { id == "nvenc" || id == "qsvenc" }
+
+pub fn env_of(p: rip.Project, e: rip.enc.Params, s: rip.store.Settings, dir: str) -> rip.macros.Env needs { std.sys.Clock } {
+    let env = rip.macros.Env { project: p.clone(), tools: s.tools.clone(), settings_dir: dir.clone(), encoder_out: encoder_out(p, e, s.tools), encoder_settings: e.item_args([]) }
+    let t: Option<std.time.DateTime> = try std.time.local(std.sys.Clock.wall())
+    if t is .Some(d) { env.date = std.time.format_civil(d, "%Y-%m-%d"); env.time = std.time.format_civil(d, "%H-%M-%S") }
+    env
+}
+
+/// The encoder command for one pass, ready for the shell.
+pub fn video_command(p: rip.Project, e: rip.enc.Params, s: rip.store.Settings, env: rip.macros.Env, pass: u64, chunk: Option<rip.enc.Chunk>) -> str {
+    let r = rip.enc.Request {
+        project: p.clone(), tools: s.tools.clone(), script_path: rip.source.script_path(p), script_text: rip.source.script_text(p, s)
+        pass, chunk: chunk.clone(), out: encoder_out(p, e, s.tools)
+    }
+    rip.macros.expand(env, rip.enc.command(e, p.encoder, r), .Shell)
+}
+
+/// Every command of the job, for the preview.
+pub fn preview(p: rip.Project, s: rip.store.Settings, dir: str) -> str needs { std.sys.Clock } {
+    let e = rip.source.params(p)
+    let env = env_of(p, e, s, dir)
+    let out: Vec<str> = []
+    for pass in rip.enc.passes(e, p.encoder) { out.push(video_command(p, e, s, env, pass, .None)) }
+    std.text.join(out, "\n\n")
+}
+
+/// Removes the parts the user cut out, so that later steps see an uncut file. Sample accurate, lossless.
+fn cut_audio_command(t: rip.Track, ranges: Vec<rip.Range>, fps: f64, ffmpeg: str, out: str) -> str {
+    let parts = ""
+    let names = ""
+    let split = "asplit=${ranges.len()}"
+    for i in 0..ranges.len() { split.push("[i$i]") }
+    for i in 0..ranges.len() {
+        let a = rip.enc.fixed(ranges[i].start.to_f64() / fps, 6)
+        let b = rip.enc.fixed((ranges[i].end + 1).to_f64() / fps, 6)
+        parts.push(";[i$i]atrim=start=$a:end=$b,asetpts=PTS-STARTPTS[o$i]")
+        names.push("[o$i]")
+    }
+    let delay = if t.delay > 0 { "adelay=${t.delay}:all=1," } else if t.delay < 0 { "atrim=start=${rip.enc.fixed((0 - t.delay).to_f64() / 1000.0, 3)},asetpts=PTS-STARTPTS," } else { "" }
+    let input = "[0:a:${if t.stream >= 0 { t.stream } else { 0 }}]"
+    "${rip.enc.esc(ffmpeg)} -y -hide_banner -i ${rip.enc.esc(t.file)} -filter_complex ${rip.enc.quote("$input$delay$split$parts;${names}concat=n=${ranges.len()}:v=0:a=1[a]")} -map \"[a]\" -c:a flac ${rip.enc.esc(out)}"
+}
+
+/// Copies the kept parts without encoding; cuts fall on the nearest audio packets.
+fn cut_list(t: rip.Track, ranges: Vec<rip.Range>, fps: f64) -> str {
+    let s = "ffconcat version 1.0\n"
+    let shift = t.delay.to_f64() / 1000.0
+    for r in ranges {
+        let a = std.num.max(r.start.to_f64() / fps - shift, 0.0)
+        let b = std.num.max((r.end + 1).to_f64() / fps - shift, 0.0)
+        s.push("file '${t.file.replace("'", "'\\''")}'\ninpoint ${rip.enc.fixed(a, 6)}\noutpoint ${rip.enc.fixed(b, 6)}\n")
+    }
+    s
+}
+
+/// Produces track `i` and returns its new file, or empty when it is muxed as it is.
+fn audio_step(c: rip.runner.Ctx, p: rip.Project, s: rip.store.Settings, env: rip.macros.Env, i: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+    let t = p.tracks[i].clone()
+    if t.profile == "None" || t.file.is_empty() { return "" }
+    let ff = s.tools.path("ffmpeg")
+    let slot = i + 1
+    let secs = p.media.seconds
+    let out = p.temp("_audio${i + 1}.${rip.audio.out_ext(t)}")
+    if p.opts.skip_audio && rip.files.exists(out) { return out }
+    let cut = !p.ranges.is_empty()
+    if t.profile == "Copy" {
+        // MP4Box always takes a file's first audio track, so give it a file with just this one.
+        if !cut && p.muxer.name == "MP4 (mp4box)" && t.stream >= 0 {
+            let _ = rip.runner.run(c, rip.runner.Step { title: "Extract audio track ${i + 1}", command: rip.audio.copy_command(t, ff, out), slot, seconds: secs })?
+            return out
+        }
+        if !cut { return "" }
+        let list = p.temp("_audio${i + 1}.ffconcat")
+        rip.store.save_text(list, cut_list(t, p.ranges, p.video().fps())) catch { std.sys.IoError { .. } => fail failed("Audio ${i + 1}", "Could not write to ${p.temp_dir}.") }
+        let _ = rip.runner.run(c, rip.runner.Step { title: "Cut audio track ${i + 1}", command: "${rip.enc.esc(ff)} -y -hide_banner -f concat -safe 0 -i ${rip.enc.esc(list)} -map 0:a:${if t.stream >= 0 { t.stream } else { 0 }} -c:a copy ${rip.enc.esc(out)}", slot, seconds: secs })?
+        return out
+    }
+    if cut {
+        let wav = p.temp("_audio${i + 1}_cut.flac")
+        let _ = rip.runner.run(c, rip.runner.Step { title: "Cut audio track ${i + 1}", command: cut_audio_command(t, p.ranges, p.video().fps(), ff, wav), slot, seconds: secs })?
+        t.file = wav
+        t.stream = -1
+        t.delay = 0
+    }
+    if t.profile == "Command Line" {
+        let en = rip.macros.Env { project: env.project.clone(), tools: env.tools.clone(), date: env.date.clone(), time: env.time.clone(), settings_dir: env.settings_dir.clone(), encoder_out: env.encoder_out.clone() }
+        en.extra = [("input", t.file.clone()), ("output", out.clone()), ("bitrate", "${t.source_kbps}"), ("channels", "${t.channels}"), ("delay", "${t.delay}"), ("streamid0", "${std.num.max(t.stream, 0)}"), ("streamid1", "${std.num.max(t.stream, 0) + 1}")]
+        let _ = rip.runner.run(c, rip.runner.Step { title: "Audio track ${i + 1}: Command Line", command: rip.macros.expand(en, t.command, .Shell), slot, seconds: secs })?
+        return out
+    }
+    let ap = rip.audio.params_of(t)
+    let gain: f64 = 0.0
+    let loud = rip.audio.Loudness {}
+    let look = rip.audio.analyse_command(t, ap, ff)
+    if !look.is_empty() {
+        let (g, l) = rip.audio.parse_analysis(rip.runner.run(c, rip.runner.Step { title: "Measure audio track ${i + 1}", command: look, slot, seconds: secs })?)
+        gain = g
+        loud = l
+    }
+    let _ = rip.runner.run(c, rip.runner.Step { title: "Audio track ${i + 1}: ${t.profile} with ${rip.audio.encoder(ap)}", command: rip.audio.command(t, ap, s.tools, gain, loud, out), slot, seconds: secs })?
+    if !rip.files.exists(out) { fail failed("Audio ${i + 1}", "The encoder wrote no file.") }
+    out
+}
+
+fn video_step(c: rip.runner.Ctx, p: rip.Project, e: rip.enc.Params, s: rip.store.Settings, env: rip.macros.Env, chunk: Option<rip.enc.Chunk>, slot: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+    let passes = rip.enc.passes(e, p.encoder)
+    let frames = match chunk { .Some(k) => k.last - k.first + 1, .None => rip.enc.encoded_frames(e, p.out_frames) }
+    for i in 0..passes.len() {
+        let title = "Video encoding${if passes.len() > 1 { ", pass ${i + 1} of ${passes.len()}" } else { "" }}${match chunk { .Some(k) => ", chunk ${k.name[6..k.name.len()].clone()}", .None => "" }}"
+        let _ = rip.runner.run(c, rip.runner.Step { title, command: video_command(p, e, s, env, passes[i], chunk), slot, frames, seconds: p.out_seconds(), stops_early: rip.enc.encoded_frames(e, p.out_frames) < p.out_frames })?
+    }
+}
+
+/// Runs on a worker thread. Parameter tables hold functions and stay on their thread, so it opens its own.
+fn do_work(c: rip.runner.Ctx, p: rip.Project, s: rip.store.Settings, env: rip.macros.Env, w: Work) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    match w {
+        .Audio(i) => match try audio_step(c, p, s, env, i) { .Ok(f) => Done { track: .Some(i), file: f.clone(), error: .None }, .Err(x) => Done { track: .Some(i), file: "", error: .Some(x.clone()) } }
+        .Video { chunk, slot } => match try video_step(c, p, rip.source.params(p), s, env, chunk, slot) { .Ok(_) => Done { track: .None, file: "", error: .None }, .Err(x) => Done { track: .None, file: "", error: .Some(x.clone()) } }
+    }
+}
+
+/// Whether a command is one of ours instead of a shell command.
+fn own_command(line: str) -> bool { let w = rip.enc.words(line); !w.is_empty() && rip.commands.exists(w[0]) }
+
+/// Runs the user's commands for `when` and returns the project, which they may have changed: with our
+/// own commands, or as scripts that edit the file `$BLOOD_RIP_PROJECT`.
+pub fn hooks(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings, when: str) -> rip.Project needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let p = project.clone()
+    let any = false
+    for x in s.events { if x.active && x.when == when { any = true } }
+    if !any { return p }
+    let file = p.temp("_event.brip")
+    let set = s.clone()
+    for x in s.events {
+        if !x.active || x.when != when || x.command.trim().is_empty() { continue }
+        let env = env_of(p, rip.source.params(p), s, c.dir)
+        if !holds(x, env) { continue }
+        if own_command(x.command) {
+            let w = rip.enc.words(rip.macros.expand(env, x.command, .Shell))
+            if rip.commands.run(mut p, mut set, w[0], w.slice(1, w.len())) is .Some(why) { rip.runner.append(c.log, "Event ${x.name}: $why\n") } else { rip.runner.append(c.log, "Event ${x.name}: ${x.command}\n") }
+            continue
+        }
+        let ok: Option<()> = try rip.store.save_project(file, p)
+        let q = rip.runner.Ctx { dir: c.dir.clone(), log: c.log.clone(), job: c.job.clone(), bash: c.bash.clone(), nice: c.nice, project: if ok.is_some() { file.clone() } else { "" }, me: std.sys.Process.self_path() ?? "" }
+        match try rip.runner.run(q, rip.runner.Step { title: "Event: ${x.name}", command: rip.macros.expand(env, x.command, .Shell), slot: 90 }) {
+            .Ok(_) => { let back: Option<rip.Project> = try rip.store.load_project(file); if back is .Some(b) { p = b.clone() } }
+            .Err(e) => rip.runner.append(c.log, "Event ${x.name} failed: $e\n")
+        }
+    }
+    let _: Option<()> = try std.sys.Fs.remove(file)
+    p
+}
+
+/// Runs the commands the user attached to `when`.
+pub fn events(c: rip.runner.Ctx, s: rip.store.Settings, env: rip.macros.Env, when: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    for x in s.events {
+        if !x.active || x.when != when || x.command.trim().is_empty() || !holds(x, env) { continue }
+        let r = try rip.runner.run(c, rip.runner.Step { title: "Event: ${x.name}", command: rip.macros.expand(env, x.command, .Shell), slot: 90 })
+        match r { .Ok(_) => {}, .Err(e) => rip.runner.append(c.log, "Event ${x.name} failed: $e\n") }
+    }
+}
+
+pub fn holds(x: rip.store.Event, env: rip.macros.Env) -> bool {
+    if x.macro.trim().is_empty() { return true }
+    let a = rip.macros.expand(env, if x.macro.contains("%") { x.macro.clone() } else { "%${x.macro.trim()}%" }, .Plain)
+    let b = rip.macros.expand(env, x.value, .Plain)
+    match x.op {
+        "is" => a == b, "is not" => a != b, "contains" => a.contains(b), "does not contain" => !a.contains(b), "begins with" => a.starts_with(b), "ends with" => a.ends_with(b)
+        "greater than" => (std.num.parse_f64(a) ?? 0.0) > (std.num.parse_f64(b) ?? 0.0)
+        "less than" => (std.num.parse_f64(a) ?? 0.0) < (std.num.parse_f64(b) ?? 0.0)
+        _ => false
+    }
+}
+
+/// Text subtitles that match the cut video, or that the container needs as text files. Picture
+/// subtitles can't be turned into text and stay out.
+fn text_subtitles(c: rip.runner.Ctx, mut p: rip.Project, s: rip.store.Settings) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+    // mkvmerge refuses every kind of subtitle in WebM.
+    if p.muxer.name == "WebM (mkvmerge)" { p.subtitles = []; return }
+    let own_files = rip.mux.text_only(p.muxer.name)
+    if p.ranges.is_empty() && !own_files { return }
+    let fps = p.video().fps()
+    for i in 0..p.subtitles.len() {
+        if !p.subtitles[i].enabled || (p.ranges.is_empty() && p.subtitles[i].stream < 0 && rip.files.ext(p.subtitles[i].file) == "srt") { continue }
+        let x = p.subtitles[i].clone()
+        let srt = p.temp("_sub${i + 1}.srt")
+        let map = if x.stream >= 0 { x.stream } else { 0 }
+        let r = try rip.runner.run(c, rip.runner.Step { title: "Read subtitle ${i + 1}", command: "${rip.enc.esc(s.tools.path("ffmpeg"))} -y -hide_banner -i ${rip.enc.esc(x.file)} -map 0:s:$map -c:s srt ${rip.enc.esc(srt)}", slot: 80 })
+        match r {
+            .Ok(_) => {}
+            .Err(e) => match e { .Failed { .. } => { rip.runner.append(c.log, "Subtitle ${i + 1} is made of pictures and is left out.\n"); p.subtitles[i].enabled = false; continue }, _ => fail e.clone() }
+        }
+        if !p.ranges.is_empty() {
+            let cut = rip.subtitle.cut_srt(rip.store.read_text(srt) ?? "", p.ranges, fps)
+            rip.store.save_text(srt, cut) catch { std.sys.IoError { .. } => fail failed("Subtitles", "Could not write to ${p.temp_dir}.") }
+        }
+        p.subtitles[i].file = srt
+        p.subtitles[i].codec = "subrip"
+        p.subtitles[i].stream = -1
+    }
+}
+
+fn identify_all(p: rip.Project, tools: rip.tools.Tools, videos: Vec<str>) -> Vec<rip.mux.Input> needs { std.sys.Process } {
+    let files: Vec<str> = []
+    for v in videos { files.push(v.clone()) }
+    for t in p.tracks { files.push(rip.mux.track_file(t)) }
+    for x in p.subtitles { files.push(x.file.clone()) }
+    let out: Vec<rip.mux.Input> = []
+    for f in files {
+        let known = f.is_empty()
+        for i in out { if i.file == f { known = true } }
+        if known { continue }
+        let cmd = std.sys.command(tools.path("mkvmerge"))
+        cmd.args = ["--ui-language", rip.mux.ui_language(), "--identify", f.clone()]
+        let r: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+        out.push(rip.mux.Input { file: f.clone(), identify: match r { .Some(o) => o.stdout.clone(), .None => "" } })
+    }
+    out
+}
+
+/// Runs the whole job. The project file itself is never changed.
+pub fn process(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { rip.runner.StepError } {
+    let p = project.clone()
+    if !rip.files.exists(p.source) { fail failed("Source", "${p.source} does not exist.") }
+    if p.target == p.source { fail failed("Target", "The target would overwrite the source.") }
+    std.sys.Fs.make_dir_all(p.temp_dir) catch { std.sys.IoError { .. } => fail failed("Temp folder", "Could not create ${p.temp_dir}.") }
+    let begin = rip.runner.now_ms()
+    p = hooks(c, p, s, "Before Job Processed")
+    p = hooks(c, p, s, "Before Processing")
+    let e = rip.source.params(p)
+    rip.source.refresh(mut p, s)
+    if !p.script_error.is_empty() { fail failed("Filters", p.script_error) }
+    rip.hdr.prepare(c, p, mut e, s.tools)?
+    rip.source.store_params(mut p, e)
+    let env = env_of(p, e, s, c.dir)
+    rip.runner.log_header(c, "Job")
+    rip.runner.append(c.log, "Source:  ${p.source}\nTarget:  ${p.target}\nEncoder: ${rip.enc.title(p.encoder)}\nMuxer:   ${p.muxer.name}\nOutput:  ${p.width}x${p.height}, ${rip.enc.fixed(p.out_fps(), 3)} fps, ${p.out_frames} frames, ${p.out_bits} bit\n")
+    rip.runner.log_header(c, "${p.engine.name()} script")
+    let text = rip.source.script_text(p, s)
+    rip.runner.append(c.log, "$text\n")
+    rip.store.save_text(rip.source.script_path(p), text) catch { std.sys.IoError { .. } => fail failed("Filters", "Could not write to ${p.temp_dir}.") }
+
+    // Without encoding, mkvmerge cuts all tracks together while muxing, so nothing may be cut before.
+    let cuts = p.ranges.clone()
+    if p.encoder == "copy" { p.ranges = [] }
+    let out = encoder_out(p, e, s.tools)
+    let muxed = p.muxer.name != "No Muxing"
+    let chunks = if p.encoder == "copy" || p.encoder == "command" || p.encoder == "ffmpeg" { [] } else { rip.enc.split(e, p.out_frames) }
+    let videos: Vec<str> = []
+    if chunks.is_empty() { videos.push(out.clone()) } else { for k in chunks { videos.push("${rip.files.stem(out)}${k.name}.${rip.files.ext(out)}") } }
+    let work: Vec<Work> = []
+    for i in 0..p.tracks.len() { work.push(Work.Audio { track: i }) }
+    if !(p.opts.skip_video && rip.files.exists(videos[0])) {
+        if chunks.is_empty() { work.push(Work.Video { chunk: .None, slot: 0 }) }
+        for i in 0..chunks.len() { work.push(Work.Video { chunk: .Some(chunks[i].clone()), slot: 20 + i }) }
+    }
+    let results = std.tasks.for_n_bounded(work.len(), std.num.clamp(s.parallel, 1, 32)) { i => do_work(c, p, s, env, work[i]) }
+    for r in results { if r.error is .Some(x) { fail x.clone() } }
+    for r in results { if r.track is .Some(i) { p.tracks[i].output = r.file.clone() } }
+    for v in videos { if !rip.files.exists(v) || rip.files.size(v) == 0 { fail failed("Video encoding", "The encoder wrote no file.") } }
+    let colours = if p.encoder == "vceenc" { rip.enc.colour_tags(e) } else { "" }
+    if !colours.is_empty() {
+        for v in videos {
+            let x = rip.files.ext(v)
+            if x != "h264" && x != "hevc" { continue }
+            let from = rip.enc.esc(v)
+            let to = rip.enc.esc("${rip.files.stem(v)}_tagged.$x")
+            let _ = rip.runner.run(c, rip.runner.Step { title: "Write colour tags", command: "${rip.enc.esc(s.tools.path("ffmpeg"))} -y -hide_banner -framerate ${p.out_fps_num}/${p.out_fps_den} -i $from -map 0:v:0 -c copy -bsf:v ${x}_metadata=$colours -f $x $to && mv -f $to $from", frames: p.out_frames })?
+        }
+    }
+    if rip.mux.needs_times(p.muxer.name, rip.files.ext(videos[0])) && !rip.mux.timer(rip.files.ext(videos[0]), s.tools).is_empty() {
+        let (cmd, file) = rip.mux.add_times(p, s.tools, videos)
+        let _ = rip.runner.run(c, rip.runner.Step { title: "Add timestamps", command: cmd, frames: p.out_frames, ok_until: if rip.files.ext(file) == "mkv" { 1 } else { 0 } })?
+        videos = [file]
+    }
+    if videos.len() > 1 && !p.muxer.name.contains("mkvmerge") && !p.muxer.name.contains("mp4box") {
+        // Only mkvmerge and MP4Box can append while muxing.
+        let list = p.temp("_chunks.ffconcat")
+        let t = "ffconcat version 1.0\n"
+        for v in videos { t.push("file '${v.replace("'", "'\\''")}'\n") }
+        rip.store.save_text(list, t) catch { std.sys.IoError { .. } => fail failed("Join chunks", "Could not write to ${p.temp_dir}.") }
+        let _ = rip.runner.run(c, rip.runner.Step { title: "Join video chunks", command: "${rip.enc.esc(s.tools.path("ffmpeg"))} -y -hide_banner -f concat -safe 0 -i ${rip.enc.esc(list)} -c copy ${rip.enc.esc(out)}", frames: p.out_frames })?
+        videos = [out.clone()]
+    }
+    events(c, s, env, "After Video Encoded")
+
+    if muxed {
+        text_subtitles(c, mut p, s)?
+        if p.opts.take_chapters && p.muxer.chapters.is_empty() && !p.media.chapters.is_empty() {
+            let ff = p.muxer.name.starts_with("ffmpeg")
+            let file = p.temp(if ff { "_chapters.ffmeta" } else { "_chapters.txt" })
+            let list = rip.mux.cut_chapters(p.media.chapters, p.ranges, p.video().fps())
+            if !list.is_empty() {
+                rip.store.save_text(file, rip.mux.chapters_text(list, ff)) catch { std.sys.IoError { .. } => fail failed("Chapters", "Could not write to ${p.temp_dir}.") }
+                p.muxer.chapters = file
+            }
+        }
+        let tags = p.muxer.tags_file.clone()
+        let mkv = p.muxer.name.contains("mkvmerge")
+        if mkv && !p.muxer.tags.is_empty() {
+            tags = p.temp("_tags.xml")
+            rip.store.save_text(tags, rip.mux.tags_xml(p.muxer.tags)) catch { std.sys.IoError { .. } => fail failed("Tags", "Could not write to ${p.temp_dir}.") }
+        }
+        p.ranges = cuts.clone()
+        let ids: Vec<rip.mux.Input> = if mkv { identify_all(p, s.tools, videos) } else { [] }
+        let menv = env_of(p, e, s, c.dir)
+        let cmd = rip.macros.expand(menv, rip.mux.command(p, s.tools, videos, ids, tags), .Shell)
+        let _ = rip.runner.run(c, rip.runner.Step { title: "Muxing to ${p.muxer.name}", command: cmd, frames: p.out_frames, seconds: p.out_seconds(), ok_until: if mkv { 1 } else { 0 } })?
+        if !rip.files.exists(p.target) { fail failed("Muxing", "No file was written.") }
+        events(c, s, menv, "After Job Muxed")
+    }
+    p.out_frames = rip.enc.encoded_frames(e, p.out_frames)
+    let same = check(c, p, s)?
+    if p.opts.thumbnails { thumbnails(c, p, s)? }
+    rip.runner.log_header(c, "Done")
+    rip.runner.append(c.log, "Size: ${rip.files.size(p.target) / 1048576} MiB\nTime: ${rip.calc.clock((rip.runner.now_ms() - begin).to_f64() / 1000.0)}\n")
+    events(c, s, env, "After Job Processed")
+    let copy = "${c.dir}/logs/${rip.files.base(p.target)}.log"
+    if rip.store.read_text(c.log) is .Some(t) { let _: Option<()> = try rip.store.save_text(copy, t) }
+    if p.opts.delete_temp && same { clean(p) }
+}
+
+/// Compares the target's length with the script's. Returns whether they agree.
+fn check(c: rip.runner.Ctx, p: rip.Project, s: rip.store.Settings) -> bool needs { std.sys.Process, std.sys.Fs } fails { rip.runner.StepError } {
+    let m = rip.media.probe(s.tools.path("ffprobe"), p.target) catch { rip.media.ProbeError.NotFound { .. } | rip.media.ProbeError.Unreadable { .. } => fail failed("Check", "The finished file can't be read.") }
+    let cmd = std.sys.command(s.tools.path("ffprobe"))
+    cmd.args = ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", p.target.clone()]
+    let r: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+    let have = match r { .Some(o) => std.num.parse_u64(o.stdout.trim().replace(",", "")) ?? 0, .None => 0 }
+    let want = p.out_frames
+    if have == 0 || want == 0 || m.video().is_none() { return false }
+    let diff = if have > want { have - want } else { want - have }
+    if diff == 0 { return true }
+    rip.runner.log_header(c, "Frame mismatch")
+    rip.runner.append(c.log, "The target has $have frames, $want were expected.\n")
+    // Sources without a stored frame count are estimated from their length, so allow a little.
+    let slack = std.num.max(want / 500, 2)
+    if p.opts.abort_on_frame_mismatch && diff > slack && p.encoder != "copy" { fail failed("Frame mismatch", "The target has $have frames, but $want were expected.") }
+    diff <= slack
+}
+
+/// A sheet of 16 pictures next to the target.
+fn thumbnails(c: rip.runner.Ctx, p: rip.Project, s: rip.store.Settings) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+    let every = std.num.max(p.out_frames / 16, 1)
+    let vf = "select='not(mod(n,$every))',scale=480:-2,tile=4x4:padding=6:margin=6"
+    let _ = rip.runner.run(c, rip.runner.Step { title: "Thumbnails", command: "${rip.enc.esc(s.tools.path("ffmpeg"))} -y -hide_banner -i ${rip.enc.esc(p.target)} -map 0:v:0 -vf ${rip.enc.quote(vf)} -frames:v 1 -update 1 ${rip.enc.esc("${rip.files.stem(p.target)}_thumbnails.jpg")}", seconds: p.out_seconds() })?
+}
+
+/// Deletes the files this job made in the temp folder, and the folder once it is empty.
+fn clean(p: rip.Project) needs { std.sys.Fs } {
+    let own = "${rip.files.base(p.target)}"
+    for f in rip.files.list(p.temp_dir) {
+        let rest = if f.starts_with(own) { f[own.len()..f.len()].clone() } else { "" }
+        if rest.starts_with("_out") || rest.starts_with("_audio") || rest.starts_with("_sub") || rest.starts_with("_chapters") || rest.starts_with("_chunks") || rest.starts_with("_tags") || rest.starts_with("_dv") || rest.starts_with("_hdr10plus") || rest == ".${rip.script.ext(p.engine)}" {
+            let _: Option<()> = try std.sys.Fs.remove(rip.files.join(p.temp_dir, f))
+        }
+    }
+}
+
+/// Encodes a few short parts at a fixed quality to see how many bits this source needs.
+pub fn comp_check(c: rip.runner.Ctx, project: rip.Project, s: rip.store.Settings) -> rip.Project needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { rip.runner.StepError } {
+    let p = project.clone()
+    let e = rip.source.params(p)
+    if !e.has("CompCheck") { fail failed("Compressibility check", "${rip.enc.title(p.encoder)} has no compressibility check.") }
+    let fps = p.out_fps()
+    let len = std.num.max(rip.enc.round_even(fps * p.opts.comp_check_seconds), 1)
+    let every = std.num.max(rip.enc.round_even(len.to_f64() * 100.0 / p.opts.comp_check_percent), len)
+    p.opts.code_bottom.push(match p.engine {
+        .AviSynth => "\nSelectRangeEvery($every, $len)"
+        .VapourSynth => "\n_fps = clip.fps\nclip = core.std.SelectEvery(clip, cycle=$every, offsets=list(range($len)))\nclip = core.std.AssumeFPS(clip, fpsnum=_fps.numerator, fpsden=_fps.denominator)"
+        .FFmpeg => "\nselect='lt(mod(n,$every),$len)',setpts=N/FRAME_RATE/TB"
+    })
+    p.out_frames = p.out_frames * len.to_u64() / every.to_u64()
+    if p.out_frames == 0 { fail failed("Compressibility check", "The source is too short.") }
+    match p.encoder {
+        "x264" | "x265" => { e.set_sel("Mode", 2); let q = e.num("CompCheck"); e.set_num("Quant", q) }
+        "vvenc" => { e.set_sel("Mode", 1); let q = e.num("CompCheck"); e.set_num("Quant", q) }
+        _ => { e.set_sel("RateControlMode", 0); let q = e.num("CompCheck"); for k in ["ConstantRateFactor", "ConstantQuantizationParameter", "QuantizationParameter"] { if e.has(k) { e.set_num(k, q) } } }
+    }
+    p.muxer.name = "MKV (mkvmerge)"
+    p.target = "${rip.files.stem(p.target)}_CompCheck.mkv"
+    let env = env_of(p, e, s, c.dir)
+    rip.store.save_text(rip.source.script_path(p), rip.source.script_text(p, s)) catch { std.sys.IoError { .. } => fail failed("Compressibility check", "Could not write to ${p.temp_dir}.") }
+    let out = encoder_out(p, e, s.tools)
+    let _ = rip.runner.run(c, rip.runner.Step { title: "Compressibility check", command: video_command(p, e, s, env, 1, .None), frames: p.out_frames, stops_early: true })?
+    let r = project.clone()
+    r.compressibility = rip.files.size(out).to_f64() * 8.0 / p.out_frames.to_f64() / (r.width * r.height).to_f64()
+    clean(p)
+    let aim = if e.has("CompCheckAimedQuality") { e.num("CompCheckAimedQuality") } else { 50.0 }
+    if r.opts.comp_check_action == .AdjustFileSize {
+        // Bits per pixel at 100 % times the aim gives the bitrate directly.
+        r.bitrate = std.num.max(rip.enc.round_even(r.compressibility * aim / 100.0 * (r.width * r.height).to_f64() * fps / 1000.0), 1).to_u64()
+        r.size = rip.calc.size_for_bitrate(r, rip.mux.ext(r.muxer.name))
+    }
+    if r.opts.comp_check_action == .AdjustImageSize && r.filter_on("Resize") {
+        while rip.calc.percent(r) < aim && r.width >= 736 { r.width -= 16; r.height = rip.calc.round_mod(r.width.to_f64() / rip.calc.target_dar(r), r.opts.output_mod) }
+    }
+    r
+}
+
+/// Works through the job list until it is empty or the user stops it. Only one worker runs at a time.
+pub fn run_queue(dir: str, echo: bool) -> u64 needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/status")?
+    let lock: std.os.Fd = std.sys.Fs.open("$dir/worker.lock", std.sys.OpenHow.Append)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, std.os.FlockMode.ExclusiveNonBlocking)?
+    rip.runner.ask(dir, "")
+    let bad: u64 = 0
+    let any = false
+    while true {
+        let s = rip.store.load_settings(dir)
+        let next: Option<rip.store.Job> = .None
+        for j in rip.store.jobs(dir) { if j.active && next.is_none() { next = .Some(j.clone()) } }
+        let .Some(job) = next else { break }
+        any = true
+        rip.store.set_job(dir, job.path, true, "Running", "")?
+        let loaded = try rip.store.load_project(job.path)
+        let err = ""
+        let stop = false
+        match loaded {
+            .Err(_) => err = "The project file is missing or damaged."
+            .Ok(p) => {
+                let c = rip.runner.Ctx { dir: dir.clone(), log: p.temp("_blood-rip.log"), job: job.name.clone(), bash: s.tools.path("bash"), nice: s.nice, echo }
+                let _: Option<()> = try rip.store.save_text(c.log, "blood-rip ${rip.VERSION}\n")
+                rip.runner.clear_status(c)
+                match try process(c, p, s) {
+                    .Ok(_) => {}
+                    .Err(e) => match e {
+                        .Aborted => { stop = true; rip.store.set_job(dir, job.path, true, "Waiting", "")? }
+                        .Skipped => { rip.store.set_job(dir, job.path, false, "Skipped", "")?; rip.runner.ask(dir, ""); continue }
+                        .Failed { title, why } => {
+                            err = "$title: $why"
+                            rip.runner.append(c.log, "\nFAILED: $err\n")
+                            events(c, s, env_of(p, rip.source.params(p), s, dir), "After Job Failed")
+                        }
+                    }
+                }
+                rip.runner.clear_status(c)
+            }
+        }
+        if stop { break }
+        if err.is_empty() { rip.store.remove_job(dir, job.path)? } else { bad += 1; rip.store.set_job(dir, job.path, false, "Failed", err)? }
+        if rip.runner.wanted(dir) == "finish" { break }
+    }
+    let s = rip.store.load_settings(dir)
+    let stopped = rip.runner.wanted(dir) == "abort"
+    if any {
+        let c = rip.runner.Ctx { dir: dir.clone(), log: "$dir/events.log", bash: s.tools.path("bash") }
+        events(c, s, rip.macros.Env { project: rip.Project {}, tools: s.tools.clone() }, "After Jobs Processed")
+        if s.notify && s.tools.has("notify-send") {
+            let n = std.sys.command(s.tools.path("notify-send"))
+            n.args = ["Blood Rip", if stopped { "The jobs were stopped." } else if bad > 0 { "The jobs are done; $bad failed." } else { "All jobs are done." }]
+            let _: Option<std.sys.Output> = try std.sys.Process.run_status(n)
+        }
+        // Never after an abort: the user is at the computer then.
+        let bye = rip.extras.finish_command(s.finish_action, s.tools)
+        if !stopped && !bye.is_empty() { let _: Option<str> = try rip.runner.run(c, rip.runner.Step { title: s.finish_action.clone(), command: bye }) }
+    }
+    rip.runner.ask(dir, "")
+    bad
+}

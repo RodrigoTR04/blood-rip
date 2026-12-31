@@ -1,0 +1,691 @@
+/// The window's state and what each message does to it.
+namespace app
+
+@derive(Copy, Eq, Show) pub enum Page { Main, Picture, Filters, Encoder, Audio, Container, Jobs, Settings, Tools, Events, Macros, Disc, Compare, Demux, Media, Menu, Text }
+/// The pages in the navigation. The others are reached through the menu.
+pub const PAGES: [(Page, str); 17] = [(.Disc, "Disc"), (.Compare, "Compare"), (.Demux, "Demux"), (.Media, "Media"), (.Menu, "Menu"), (.Text, "Text"), (.Main, "Project"), (.Picture, "Picture"), (.Filters, "Filters"), (.Encoder, "Encoder"), (.Audio, "Audio"), (.Container, "Container"), (.Jobs, "Jobs"), (.Settings, "Settings"), (.Tools, "Tools"), (.Events, "Events"), (.Macros, "Macros")]
+
+/// Which parameters a parameter row belongs to.
+@derive(Copy, Eq, Show) pub enum Owner { Video, Audio }
+
+@derive(Eq, Show) pub enum Msg {
+    Go(Page)
+    Tick
+    /// Opens or closes the menu with this name.
+    Menu(str)
+    /// A text field changed: its name and new text.
+    Text { id: str, text: str }
+    /// A choice in the menu `id`.
+    Pick { id: str, at: u64 }
+    Flip(str)
+    /// A button: its name and which row it is in.
+    Do { what: str, at: u64 }
+    Group(str)
+    Param { owner: Owner, id: str, value: f64 }
+    Seek(i64)
+    Tip(u64)
+}
+
+/// Work running in a child process.
+@derive(Eq, Show) pub struct Busy { pub kind: str, pub out: str, pub since: i64 }
+
+/// A video on the comparison page.
+pub struct Rival { pub p: rip.Project, pub image: ui.ImageId = ui.ImageId.none(), pub w: u64 = 0, pub h: u64 = 0 }
+
+pub struct State {
+    /// Pictures that wait to be put on screen: where to (`main` or a rival's number), file and size.
+    pub uploads: Vec<(str, str, u64, u64)> = []
+    pub rivals: Vec<Rival> = []
+    pub rival: u64 = 0
+    pub cframe: u64 = 0
+    pub zoom: u64 = 1
+    pub disc: str = ""
+    pub playlists: Vec<rip.bluray.Playlist> = []
+    /// The file on the demux page and the streams that are ticked.
+    pub demux: rip.Project = rip.Project {}
+    pub ticked: Vec<u64> = []
+    pub demux_dir: str = ""
+    pub scripts: Vec<str> = []
+    pub title: str = ""
+    pub text_: str = ""
+    pub quit: bool = false
+    /// Keeps the helper files of several windows apart.
+    pub pid: u32 = 0
+    pub dir: str = ""
+    pub me: str = ""
+    pub set: rip.store.Settings = rip.store.Settings {}
+    pub p: rip.Project = rip.Project {}
+    pub path: str = ""
+    pub page: Page = .Main
+    pub group: str = ""
+    pub search: str = ""
+    pub menu: str = ""
+    /// The field being typed in, so that half-written numbers stay as typed.
+    pub edit: str = ""
+    pub typed: str = ""
+    pub tips: Vec<rip.assistant.Tip> = []
+    pub note: str = ""
+    pub track: u64 = 0
+    pub busy: Vec<Busy> = []
+    pub serial: u64 = 0
+    /// The filters changed, and their result has to be looked up again.
+    pub stale: bool = false
+    pub frame: u64 = 0
+    pub filtered: bool = false
+    pub mark: i64 = -1
+    /// The picture on disk that should be on screen, with its size.
+    pub shot: str = ""
+    pub shot_w: u64 = 0
+    pub shot_h: u64 = 0
+    pub image: ui.ImageId = ui.ImageId.none()
+    pub jobs: Vec<rip.store.Job> = []
+    pub status: Vec<rip.runner.Status> = []
+    pub paused: bool = false
+    pub command: str = ""
+    pub templates: Vec<str> = []
+    pub profiles: Vec<rip.Filter> = []
+}
+
+/// Reads settings and shows the start template, or the project in `path`.
+pub fn State.start(dir: str, me: str, path: str) -> State needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let s = State { dir: dir.clone(), me: me.clone(), set: rip.cli.settings(dir) }
+    s.p = rip.store.load_template(dir, s.set.template, s.set.tools)
+    s.templates = rip.store.templates(dir)
+    s.find_scripts()
+    if !path.is_empty() {
+        match try rip.store.load_project(path) { .Ok(p) => { s.p = p.clone(); s.path = path.clone() }, .Err(_) => s.note = "$path is not a project." }
+    }
+    s.profiles = rip.script.profiles(s.p.engine)
+    s.jobs = rip.store.jobs(dir)
+    // Results nobody collected, from a window that was closed too early.
+    let day = std.sys.Clock.wall().ns - 86400000000000
+    for f in rip.files.list("$dir/tasks") {
+        let st: Option<std.sys.Stat> = try std.sys.Fs.lstat("$dir/tasks/$f")
+        if st is .Some(x) { if x.modified.ns < day { let _: Option<()> = try std.sys.Fs.remove("$dir/tasks/$f") } }
+    }
+    s.look()
+    s
+}
+
+/// Scripts are the files in the settings folder's `scripts`.
+fn State.find_scripts(mut s: State) needs { std.sys.Fs } { s.scripts = []; for f in rip.files.list("${s.dir}/scripts") { s.scripts.push(rip.files.join("${s.dir}/scripts", f)) } }
+
+/// Opens videos on the comparison page.
+pub fn State.compare_files(mut s: State, files: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { for f in files { s.serial += 1; s.launch_as("probe", "probe${s.serial}", rip.cli.Task { project: rip.Project {}, files: [f.clone()], what: "video" }) } }
+/// Lists the playlists of a disc.
+pub fn State.scan_disc(mut s: State, path: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { s.launch("scan", rip.cli.Task { project: s.p.clone(), files: [path.clone()] }) }
+
+/// Asks the assistant again.
+pub fn State.look(mut s: State) needs { std.sys.Fs } {
+    let e = rip.source.params(s.p)
+    rip.source.retarget(mut s.p, e)
+    s.tips = rip.assistant.check(s.p, e, s.set.tools, rip.files.exists(s.p.target))
+}
+
+pub fn State.running(s: State, kind: str) -> bool { for b in s.busy { if b.kind == kind { return true } }; false }
+
+/// Starts `kind` in a child process; [[app.State.collect]] picks the result up.
+fn State.launch(mut s: State, kind: str, t: rip.cli.Task) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { s.launch_as(kind, kind, t) }
+/// Like `launch`, under a name of its own, so that several of a kind can run.
+fn State.launch_as(mut s: State, kind: str, name: str, t: rip.cli.Task) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if s.running(name) { return }
+    s.serial += 1
+    let from = "${s.dir}/tasks/$kind-${s.pid}-${s.serial}.in"
+    let to = "${s.dir}/tasks/$kind-${s.pid}-${s.serial}.out"
+    let ok: Option<()> = try rip.store.save_text(from, std.json.encode(t))
+    if ok.is_none() { s.note = "Could not write to ${s.dir}."; return }
+    let me = rip.enc.esc(s.me)
+    if !spawn("$me _task ${if kind.starts_with("cframe") { "frame" } else { kind.clone() }} ${rip.enc.esc(from)} ${rip.enc.esc(to)}; rm -f ${rip.enc.esc(from)}") { s.note = "Could not start a helper process."; return }
+    s.busy.push(Busy { kind: name.clone(), out: to, since: rip.runner.now_ms() })
+}
+
+/// Runs a shell command that outlives the window if need be.
+fn spawn(line: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command("bash")
+    c.args = ["-c", line.clone()]
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) catch { std.sys.IoError { .. } => return false }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => true
+        // A child that can't be let go comes back and has to be ended.
+        .Err(e) => { let std.sys.IoDetachError { child: back, .. } = move e; std.sys.IoChild.abort(move back); false }
+    }
+}
+
+/// Lets the user pick files with the desktop's own dialog; the choice arrives as a task result.
+fn State.pick(mut s: State, kind: str, folder: bool, save: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if s.running(kind) { return }
+    s.serial += 1
+    let to = "${s.dir}/tasks/$kind-${s.pid}-${s.serial}.out"
+    let _: Option<()> = try std.sys.Fs.make_dir_all("${s.dir}/tasks")
+    let q = rip.enc.esc(to)
+    let start = rip.enc.esc(if save { s.p.target.clone() } else if s.p.source.is_empty() { "." } else { rip.files.dir(s.p.source) })
+    let cmd = if s.set.tools.has("kdialog") { "kdialog ${if folder { "--getexistingdirectory" } else if save { "--getsavefilename" } else { "--multiple --separate-output --getopenfilename" }} $start" }
+        else if s.set.tools.has("zenity") { "zenity --file-selection ${if folder { "--directory" } else if save { "--save --filename=$start" } else { "--multiple --separator='\n'" }}" }
+        else { s.note = "Install kdialog or zenity to pick files, or type the path."; return }
+    if spawn("$cmd > $q.tmp; mv $q.tmp $q") { s.busy.push(Busy { kind: kind.clone(), out: to, since: rip.runner.now_ms() }) }
+}
+
+/// Takes in what helper processes have finished.
+fn State.collect(mut s: State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let left: Vec<Busy> = []
+    let done: Vec<Busy> = []
+    let now = rip.runner.now_ms()
+    for b in s.busy {
+        if rip.files.exists(b.out) { done.push(b.clone()) }
+        else if (b.kind == "frame" || b.kind == "refresh" || b.kind == "cframe") && now - b.since > 120000 { s.note = "A helper process did not answer." }
+        else { left.push(b.clone()) }
+    }
+    s.busy = left
+    for b in done {
+        let text = rip.store.read_text(b.out) ?? ""
+        let _: Option<()> = try std.sys.Fs.remove(b.out)
+        if b.kind.starts_with("pick") { s.picked(b.kind, text); continue }
+        let r = std.json.decode<rip.cli.Task>(text) catch { std.json.Bad { .. } => { s.note = "A helper process failed."; continue } }
+        if b.kind.starts_with("cframe") {
+            let i = std.num.parse_u64(r.what) ?? 0
+            if r.error.is_empty() && i < s.rivals.len() { s.uploads.push((r.what.clone(), "${b.out}.rgba", r.w, r.h)) } else if !r.error.is_empty() { s.note = r.error.clone() }
+            if r.frame != s.cframe || r.zoom != s.zoom { s.show_rival(i) }
+            continue
+        }
+        if b.kind == "frame" {
+            s.note = r.error.clone()
+            if r.error.is_empty() { s.shot = "${b.out}.rgba"; s.shot_w = r.w; s.shot_h = r.h; s.uploads.push(("main", s.shot.clone(), r.w, r.h)) }
+            // The user may have moved on while this frame was made.
+            if r.frame != s.frame || r.filtered != s.filtered { s.show_frame() }
+            continue
+        }
+        if !r.error.is_empty() { s.note = r.error.clone() }
+        else if b.kind == "scan" { s.playlists = r.playlists.clone(); s.disc = r.files[0].clone(); s.page = .Disc }
+        else if b.kind.starts_with("probe") && r.what == "video" { s.rivals.push(Rival { p: r.project.clone() }); s.rival = s.rivals.len() - 1; s.page = .Compare; let i = s.rival; s.show_rival(i) }
+        else if b.kind == "probe" { s.demux = r.project.clone(); s.ticked = []; for x in s.demux.media.streams { if x.kind != .Other { s.ticked.push(x.index) } }; s.demux_dir = rip.files.dir(r.project.source); s.page = .Demux }
+        else if b.kind == "media" || b.kind == "update" { s.title = if b.kind == "media" { "Media Info" } else { "Updates" }; s.text_ = r.text.clone(); s.page = if b.kind == "media" { .Media } else { .Text } }
+        else if b.kind == "demux" || b.kind == "animate" || b.kind == "thumbs" || b.kind == "batch" { s.title = if b.kind == "batch" { "Batch" } else { "Done" }; s.text_ = if r.notes.is_empty() { "All files were added to the job list." } else { std.text.join(r.notes, "\n") }; s.page = .Text; s.jobs = rip.store.jobs(s.dir) }
+        else if b.kind == "png" { s.note = "Saved ${r.files[0]}." }
+        else if b.kind == "script" { s.p = r.project.clone(); s.stale = true; if r.text.is_empty() { s.note = "The script has finished." } else { s.title = rip.files.name(r.what); s.text_ = r.text.clone(); s.page = .Text } }
+        else if b.kind == "hdr" { s.p.dv_file = r.project.dv_file.clone(); s.p.hdr10plus_file = r.project.hdr10plus_file.clone(); let e = rip.source.params(s.p); rip.hdr.attach(s.p, mut e); rip.source.store_params(mut s.p, e); s.note = if r.notes.is_empty() { "The metadata was extracted." } else { std.text.join(r.notes, " ") } }
+        else if b.kind == "load" { s.p = r.project.clone(); s.path = if rip.files.ext(r.files[0]) == "srip" { "" } else { r.files[0].clone() }; s.profiles = rip.script.profiles(s.p.engine); s.frame = 0; s.track = 0; s.page = .Main; s.stale = true; s.note = std.text.join(r.notes, " "); s.show_frame() }
+        else if b.kind == "open" || b.kind == "disc" || b.kind == "merge" {
+            s.p = r.project.clone()
+            s.path = ""
+            s.frame = 0
+            s.mark = -1
+            s.track = 0
+            s.note = std.text.join(r.notes, " ")
+            s.page = .Main
+            s.set.recent.retain { x => x != s.p.source }
+            s.set.recent.push(s.p.source.clone())
+            while s.set.recent.len() > 12 { let _ = s.set.recent.try_remove(0) }
+            s.save_settings()
+            s.show_frame()
+        } else if b.kind == "refresh" {
+            // Only what the script delivers; the user may have edited everything else meanwhile.
+            let q = r.project
+            if !s.stale { s.p.width = q.width; s.p.height = q.height }
+            s.p.out_frames = q.out_frames
+            s.p.out_fps_num = q.out_fps_num
+            s.p.out_fps_den = q.out_fps_den
+            s.p.out_bits = q.out_bits
+            s.p.script_error = q.script_error.clone()
+            s.balance()
+        } else if b.kind == "crop" { rip.source.apply_crop(mut s.p, r.project.crop); s.stale = true }
+        else if b.kind == "check" { s.p.compressibility = r.project.compressibility; s.p.bitrate = r.project.bitrate; s.p.size = r.project.size; s.p.width = r.project.width; s.p.height = r.project.height; s.sync_bitrate() }
+        s.look()
+    }
+}
+
+/// Keeps size and bitrate in step with each other.
+fn State.balance(mut s: State) {
+    let ext = rip.mux.ext(s.p.muxer.name)
+    if s.p.fixed_bitrate { s.p.size = rip.calc.size_for_bitrate(s.p, ext) } else { s.p.bitrate = rip.calc.bitrate_for_size(s.p, ext); s.sync_bitrate() }
+}
+/// The encoder's own bitrate field follows the project's.
+fn State.sync_bitrate(mut s: State) {
+    let e = rip.source.params(s.p)
+    let id = rip.enc.bitrate_param(s.p.encoder)
+    if e.has(id) { e.set_num(id, s.p.bitrate.to_f64()); rip.source.store_params(mut s.p, e) }
+}
+
+fn State.save_settings(mut s: State) needs { std.sys.Fs } { let ok: Option<()> = try rip.store.save_settings(s.dir, s.set); if ok.is_none() { s.note = "Could not save the settings." } }
+
+fn State.show_frame(mut s: State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if s.p.source.is_empty() || s.running("frame") { return }
+    let v = s.p.video()
+    let (w, h) = if s.filtered { (s.p.width, s.p.height) } else { (v.width, v.height) }
+    if w == 0 || h == 0 { return }
+    let k = std.num.min(std.num.min(PIC_W / w.to_f64(), PIC_H / h.to_f64()), 1.0)
+    s.launch("frame", rip.cli.Task { project: s.p.clone(), frame: s.frame, filtered: s.filtered, w: std.num.max((w.to_f64() * k).to_u64(), 2), h: std.num.max((h.to_f64() * k).to_u64(), 2) })
+}
+/// Asks for the current picture of one video on the comparison page.
+fn State.show_rival(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if i >= s.rivals.len() { return }
+    let p = s.rivals[i].p.clone()
+    let v = p.video()
+    if v.width == 0 || v.height == 0 { return }
+    let k = std.num.min(std.num.min(PIC_W / v.width.to_f64(), PIC_H / v.height.to_f64()), 1.0)
+    let f = std.num.min(s.cframe, std.num.max(v.frames, 1) - 1)
+    s.launch("cframe$i", rip.cli.Task { project: p, frame: f, zoom: s.zoom, what: "$i", w: std.num.max((v.width.to_f64() * k).to_u64(), 2), h: std.num.max((v.height.to_f64() * k).to_u64(), 2) })
+}
+pub const PIC_W: f64 = 800.0
+pub const PIC_H: f64 = 450.0
+
+fn State.picked(mut s: State, kind: str, text: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let files: Vec<str> = []
+    for l in text.lines() { if !l.trim().is_empty() { files.push(l.clone()) } }
+    if files.is_empty() { return }
+    match kind {
+        "pick-source" => if is_project(files[0]) { s.load(files[0]) } else if rip.bluray.is_iso(files[0]) { s.launch("scan", rip.cli.Task { project: s.p.clone(), files }) } else if files.len() > 1 { s.launch("merge", rip.cli.Task { project: s.p.clone(), files }) } else { s.launch("open", rip.cli.Task { project: s.p.clone(), files }) }
+        "pick-disc" => s.launch("scan", rip.cli.Task { project: s.p.clone(), files })
+        "pick-merge" => s.launch("merge", rip.cli.Task { project: s.p.clone(), files })
+        "pick-batch" => s.launch("batch", rip.cli.Task { project: s.p.clone(), files })
+        "pick-compare" => for f in files { s.serial += 1; s.launch_as("probe", "probe${s.serial}", rip.cli.Task { project: rip.Project {}, files: [f.clone()], what: "video" }) }
+        "pick-demux" => s.launch("probe", rip.cli.Task { project: rip.Project {}, files })
+        "pick-demux-dir" => s.demux_dir = files[0].clone()
+        "pick-media" => s.launch("media", rip.cli.Task { project: rip.Project {}, files })
+        "pick-gif" | "pick-apng" => s.launch("animate", rip.cli.Task { project: rip.Project {}, files, what: kind[5..kind.len()].clone() })
+        "pick-png" => s.launch("png", rip.cli.Task { project: s.p.clone(), files: [if rip.files.ext(files[0]) == "png" { files[0].clone() } else { "${files[0]}.png" }], frame: s.frame, filtered: s.filtered })
+        "pick-hard-subtitle" => s.command_line(["hard-subtitle", files[0].clone()])
+        "pick-target" => { s.p.target = files[0].clone(); s.look() }
+        "pick-audio" => {
+            for f in files { s.p.tracks.push(rip.Track { file: f.clone(), codec: rip.files.ext(f), profile: s.p.opts.audio_profile.clone(), channels: 2 }) }
+            s.track = s.p.tracks.len() - 1
+            s.look()
+        }
+        "pick-subtitle" => { for f in files { s.p.subtitles.push(rip.Subtitle { file: f.clone(), bytes: rip.files.size(f) }) }; s.look() }
+        "pick-cover" => { s.p.muxer.cover = files[0].clone(); s.look() }
+        "pick-attachment" => for f in files { s.p.muxer.attachments.push(f.clone()) }
+        "pick-target-folder" => s.p.opts.default_target_folder = files[0].clone()
+        "pick-temp" => { s.set.temp_root = files[0].clone(); s.save_settings() }
+        "pick-project" => match try rip.store.save_project(files[0], s.p) { .Ok(_) => { s.path = files[0].clone(); s.note = "Saved." }, .Err(_) => s.note = "Could not write ${files[0]}." }
+        _ => {}
+    }
+}
+
+fn is_project(f: str) -> bool { let e = rip.files.ext(f); e == "brip" || e == "srip" }
+
+/// Runs one of the project commands and says what went wrong.
+fn State.command_line(mut s: State, w: Vec<str>) needs { std.sys.Fs } {
+    if rip.commands.run(mut s.p, mut s.set, w[0], w.slice(1, w.len())) is .Some(why) { s.note = why.clone() } else { s.note = ""; s.stale = true; s.edit = "" }
+}
+
+/// StaxRip projects are converted by a helper, which also looks for their files.
+fn State.load(mut s: State, path: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if rip.files.ext(path) == "srip" { s.launch("load", rip.cli.Task { project: rip.Project {}, files: [path.clone()] }); return }
+    match try rip.store.load_project(path) {
+        .Ok(p) => { s.p = p.clone(); s.path = path.clone(); s.profiles = rip.script.profiles(s.p.engine); s.note = ""; s.stale = true; s.show_frame(); s.look() }
+        .Err(_) => s.note = "$path is missing or damaged."
+    }
+}
+
+fn whole(t: str) -> Option<u64> { let n: Option<u64> = try std.num.parse_u64(t.trim()); n }
+fn real(t: str) -> Option<f64> { let n: Option<f64> = try std.num.parse_f64(t.trim()); n }
+/// `name:3` -> `(name, 3)`.
+fn split_id(id: str) -> (str, u64) { let i = id.find(":") ?? 0; if i == 0 { (id.clone(), 0) } else { (id[0..i].clone(), std.num.parse_u64(id[i + 1..id.len()].clone()) ?? 0) } }
+
+fn State.set_param(mut s: State, owner: Owner, id: str, f: |mut rip.enc.Params| -> ()) {
+    match owner {
+        .Video => { let e = rip.source.params(s.p); f(mut e); rip.enc.change(mut e, s.p.encoder, id); rip.source.store_params(mut s.p, e); if id == rip.enc.bitrate_param(s.p.encoder) { s.p.bitrate = std.num.max(e.num(id), 1.0).to_u64(); s.p.fixed_bitrate = true; s.balance() } }
+        .Audio => if s.track < s.p.tracks.len() {
+            let e = rip.audio.params_of(s.p.tracks[s.track])
+            f(mut e)
+            s.p.tracks[s.track].values = rip.values_of(e.saved())
+        }
+    }
+}
+
+fn State.text(mut s: State, id: str, t: str) {
+    s.edit = id.clone()
+    s.typed = t.clone()
+    let n = whole(t)
+    let (name, at) = split_id(id)
+    match name {
+        "search" => s.search = t.clone()
+        "source" => {}
+        "target" => s.p.target = t.trim()
+        "width" => if n is .Some(v) { s.p.width = v; rip.source.turn_on(mut s.p, "Resize"); s.stale = true }
+        "height" => if n is .Some(v) { s.p.height = v; rip.source.turn_on(mut s.p, "Resize"); s.stale = true }
+        "size" => if n is .Some(v) { s.p.size = v; s.p.fixed_bitrate = false; s.balance() }
+        "bitrate" => if n is .Some(v) { s.p.bitrate = std.num.max(v, 1); s.p.fixed_bitrate = true; s.balance(); s.sync_bitrate() }
+        "crop-left" | "crop-right" | "crop-top" | "crop-bottom" => if n is .Some(v) {
+            let c = s.p.crop
+            match name { "crop-left" => c.left = v, "crop-right" => c.right = v, "crop-top" => c.top = v, _ => c.bottom = v }
+            rip.source.apply_crop(mut s.p, c)
+            s.stale = true
+        }
+        "cframe" => if n is .Some(v) { s.cframe = v }
+        "time" => if rip.subtitle.time(if t.split(":").len() == 2 { "0:$t" } else { t.clone() }) is .Some(v) { s.frame = std.num.min(rip.enc.round_even(v * s.p.video().fps()).to_u64(), std.num.max(s.p.video().frames, 1) - 1) }
+        "menu-path" => if at < s.set.menu.len() { s.set.menu[at].path = t.clone() }
+        "menu-command" => if at < s.set.menu.len() { s.set.menu[at].command = t.clone() }
+        "menu-key" => if at < s.set.menu.len() { s.set.menu[at].key = t.trim() }
+        "dm-args" => if at < s.set.demuxers.len() { s.set.demuxers[at].arguments = t.clone() }
+        "dm-out" => if at < s.set.demuxers.len() { s.set.demuxers[at].output = t.clone() }
+        "dm-in" => if at < s.set.demuxers.len() { s.set.demuxers[at].inputs = t.clone() }
+        "an-start" => if real(t) is .Some(v) { s.set.animation.start = std.num.max(v, 0.0) }
+        "an-length" => if real(t) is .Some(v) { s.set.animation.length = std.num.clamp(v, 0.1, 60.0) }
+        "an-fps" => if n is .Some(v) { s.set.animation.fps = std.num.clamp(v, 1, 60) }
+        "an-width" => if n is .Some(v) { s.set.animation.width = std.num.clamp(v, 16, 3840) }
+        "s-update" => s.set.update_repo = t.trim()
+        "o-minpl" => if n is .Some(v) { s.p.opts.min_playlist = v }
+        "demux-dir" => s.demux_dir = t.trim()
+        "frame" => if n is .Some(v) { s.frame = std.num.min(v, std.num.max(s.p.video().frames, 1) - 1) }
+        "filter" => {
+            // `filter:102` is line 2 of filter 1.
+            let i = at / 100
+            if i < s.p.filters.len() {
+                let lines = s.p.filters[i].script.lines()
+                while lines.len() <= at % 100 { lines.push("") }
+                lines[at % 100] = t.clone()
+                s.p.filters[i].script = std.text.join(lines, "\n")
+                s.stale = true
+            }
+        }
+        "param" | "aparam" => {}
+        "track-title" => if at < s.p.tracks.len() { s.p.tracks[at].title = t.clone() }
+        "track-lang" => if at < s.p.tracks.len() { s.p.tracks[at].lang = t.trim() }
+        "track-command" => if at < s.p.tracks.len() { s.p.tracks[at].command = t.clone() }
+        "track-delay" => { let d: Option<i64> = try std.num.parse_i64(t.trim()); if d is .Some(v) { if at < s.p.tracks.len() { s.p.tracks[at].delay = v } } }
+        "track-gain" => if real(t) is .Some(v) { if at < s.p.tracks.len() { s.p.tracks[at].gain = v } }
+        "sub-title" => if at < s.p.subtitles.len() { s.p.subtitles[at].title = t.clone() }
+        "sub-lang" => if at < s.p.subtitles.len() { s.p.subtitles[at].lang = t.trim() }
+        "mux-title" => s.p.muxer.title = t.clone()
+        "mux-video" => s.p.muxer.video_title = t.clone()
+        "mux-lang" => s.p.muxer.video_lang = t.trim()
+        "mux-dar" => s.p.muxer.dar = t.clone()
+        "mux-chapters" => s.p.muxer.chapters = t.trim()
+        "mux-cover" => s.p.muxer.cover = t.trim()
+        "mux-timestamps" => s.p.muxer.timestamps = t.trim()
+        "mux-tags" => s.p.muxer.tags_file = t.trim()
+        "mux-switches" => s.p.muxer.switches = t.clone()
+        "mux-command" => s.p.muxer.command = t.clone()
+        "mux-ext" => s.p.muxer.command_ext = t.trim()
+        "tag-key" => if at < s.p.muxer.tags.len() { s.p.muxer.tags[at].key = t.clone() }
+        "tag-value" => if at < s.p.muxer.tags.len() { s.p.muxer.tags[at].value = t.clone() }
+        "o-audio" => s.p.opts.preferred_audio = t.clone()
+        "o-subs" => s.p.opts.preferred_subtitles = t.clone()
+        "o-tracks" => if n is .Some(v) { s.p.opts.audio_tracks = v }
+        "o-folder" => s.p.opts.default_target_folder = t.clone()
+        "o-name" => s.p.opts.default_target_name = t.clone()
+        "o-mod" => if n is .Some(v) { s.p.opts.output_mod = std.num.max(v, 1) }
+        "o-pixels" => if n is .Some(v) { s.p.opts.auto_resize_pixels = v }
+        "o-ar" => if real(t) is .Some(v) { s.p.opts.max_ar_error = v }
+        "o-spar" => s.p.opts.custom_source_par = t.clone()
+        "o-sdar" => s.p.opts.custom_source_dar = t.clone()
+        "o-tpar" => s.p.opts.custom_target_par = t.clone()
+        "o-tdar" => s.p.opts.custom_target_dar = t.clone()
+        "o-ccp" => if real(t) is .Some(v) { s.p.opts.comp_check_percent = std.num.clamp(v, 0.5, 50.0) }
+        "s-parallel" => if n is .Some(v) { s.set.parallel = std.num.clamp(v, 1, 32) }
+        "s-nice" => if n is .Some(v) { s.set.nice = std.num.min(v, 19) }
+        "s-temp" => s.set.temp_root = t.trim()
+        "s-apps" => s.set.apps_dir = t.trim()
+        "tool" => if at < rip.tools.CATALOG.len() { let (k, _, _) = rip.tools.CATALOG[at]; s.set.tools.set(k, t) }
+        "ev-name" => if at < s.set.events.len() { s.set.events[at].name = t.clone() }
+        "ev-command" => if at < s.set.events.len() { s.set.events[at].command = t.clone() }
+        "ev-macro" => if at < s.set.events.len() { s.set.events[at].macro = t.clone() }
+        "ev-value" => if at < s.set.events.len() { s.set.events[at].value = t.clone() }
+        "template-name" | "import" => {}
+        _ => {}
+    }
+    if id.starts_with("param:") || id.starts_with("aparam:") {
+        let owner = if id.starts_with("param:") { Owner.Video } else { Owner.Audio }
+        let pid = id[(if owner == .Video { 6 } else { 7 })..id.len()].clone()
+        s.set_param(owner, pid) { mut e =>
+            let i = e.at(pid)
+            if e.defs[i].kind == .Str { e.set_str(pid, t) }
+            else if real(t) is .Some(v) { e.set_num(pid, std.num.clamp(v, e.defs[i].min, e.defs[i].max)) }
+        }
+    }
+}
+
+fn State.flip(mut s: State, id: str) {
+    let (name, at) = split_id(id)
+    match name {
+        "filter" => if at < s.p.filters.len() { let a = s.p.filters[at].active; s.p.filters[at].active = !a; if s.p.filters[at].category == "Crop" && !s.p.filter_on("Resize") { let (w, h) = s.p.cropped(); s.p.width = w; s.p.height = h }; s.stale = true }
+        "track-default" => for i in 0..s.p.tracks.len() { let d = s.p.tracks[i].default; s.p.tracks[i].default = i == at && !d }
+        "track-forced" => if at < s.p.tracks.len() { let f = s.p.tracks[at].forced; s.p.tracks[at].forced = !f }
+        "track-commentary" => if at < s.p.tracks.len() { let f = s.p.tracks[at].commentary; s.p.tracks[at].commentary = !f }
+        "sub-on" => if at < s.p.subtitles.len() { let f = s.p.subtitles[at].enabled; s.p.subtitles[at].enabled = !f }
+        "sub-default" => for i in 0..s.p.subtitles.len() { let d = s.p.subtitles[i].default; s.p.subtitles[i].default = i == at && !d }
+        "sub-forced" => if at < s.p.subtitles.len() { let f = s.p.subtitles[at].forced; s.p.subtitles[at].forced = !f }
+        "sub-hearing" => if at < s.p.subtitles.len() { let f = s.p.subtitles[at].hearing_impaired; s.p.subtitles[at].hearing_impaired = !f }
+        "filtered" => { let f = s.filtered; s.filtered = !f }
+        "anamorphic" => { let f = s.p.anamorphic; s.p.anamorphic = !f }
+        "dark" => { let f = s.set.dark; s.set.dark = !f }
+        "dm-on" => if at < s.set.demuxers.len() { let f = s.set.demuxers[at].active; s.set.demuxers[at].active = !f }
+        "s-notify" => { let f = s.set.notify; s.set.notify = !f }
+        "tick" => if s.ticked.contains(at) { s.ticked.retain { x => x != at } } else { s.ticked.push(at) }
+        "ev-on" => if at < s.set.events.len() { let f = s.set.events[at].active; s.set.events[at].active = !f }
+        _ => {
+            let o = s.p.opts.clone()
+            match name {
+                "o-crop" => o.auto_crop = !o.auto_crop, "o-vui" => o.import_vui = !o.import_vui, "o-chapters" => o.take_chapters = !o.take_chapters
+                "o-delete" => o.delete_temp = !o.delete_temp, "o-mismatch" => o.abort_on_frame_mismatch = !o.abort_on_frame_mismatch, "o-thumbs" => o.thumbnails = !o.thumbnails
+                "o-skipv" => o.skip_video = !o.skip_video, "o-skipa" => o.skip_audio = !o.skip_audio, "o-itu" => o.itu = !o.itu
+                "o-wnoaudio" => o.warn_no_audio = !o.warn_no_audio, "o-wsame" => o.warn_identical_audio = !o.warn_identical_audio, "o-war" => o.warn_ar_error = !o.warn_ar_error
+                "o-rcrop" => o.remind_crop = !o.remind_crop, "o-rcut" => o.remind_cut = !o.remind_cut, "o-rfilter" => o.remind_filters = !o.remind_filters, "o-rcomp" => o.remind_comp_check = !o.remind_comp_check
+                "o-hdr" => o.extract_hdr = !o.extract_hdr, "o-modskip" => o.output_mod_ignorable = !o.output_mod_ignorable
+                _ => {}
+            }
+            s.p.opts = o
+        }
+    }
+}
+
+fn State.choose(mut s: State, id: str, at: u64) needs { std.sys.Fs } {
+    let (name, row) = split_id(id)
+    match name {
+        "encoder" => { let (k, _, _) = rip.enc.CATALOG[at]; if s.p.encoder != k { rip.source.use_encoder(mut s.p, k); s.group = ""; s.sync_bitrate() } }
+        "saved-encoder" => if at < s.set.encoders.len() { s.p.encoder = s.set.encoders[at].encoder.clone(); s.p.values = s.set.encoders[at].values.clone(); let e = rip.source.params(s.p); rip.hdr.attach(s.p, mut e); rip.source.store_params(mut s.p, e); rip.source.fit_container(mut s.p, e); s.group = "" }
+        "muxer" => s.p.muxer.name = rip.mux.NAMES[at].clone()
+        "engine" => {
+            let e = match at { 0 => rip.Engine.FFmpeg, 1 => rip.Engine.VapourSynth, _ => rip.Engine.AviSynth }
+            if s.p.engine != e {
+                s.p.engine = e
+                s.p.filters = rip.script.defaults(e)
+                s.profiles = rip.script.profiles(e)
+                let c = s.p.crop
+                rip.source.apply_crop(mut s.p, c)
+                s.stale = true
+            }
+        }
+        "add-filter" => if at < s.profiles.len() { let f = s.profiles[at].clone(); s.p.filters.push(f); s.stale = true }
+        "track-profile" => if row < s.p.tracks.len() { s.p.tracks[row].profile = rip.audio.PROFILES[at].clone(); s.p.tracks[row].values = []; if s.p.tracks[row].command.is_empty() { s.p.tracks[row].command = "%app_path:ffmpeg% -y -hide_banner -i %input% -map 0:a:%streamid0% -c:a libopus -b:a 128k %output%" } }
+        "o-profile" => s.p.opts.audio_profile = rip.audio.PROFILES[at].clone()
+        "o-cca" => s.p.opts.comp_check_action = match at { 0 => .AdjustFileSize, 1 => .AdjustImageSize, _ => .Nothing }
+        "template" => if at < s.templates.len() { s.p = rip.store.load_template(s.dir, s.templates[at], s.set.tools); s.path = ""; s.group = ""; s.profiles = rip.script.profiles(s.p.engine); s.shot = ""; s.set.template = s.templates[at].clone(); s.save_settings() }
+        "ev-when" => if row < s.set.events.len() { s.set.events[row].when = rip.store.WHEN[at].clone() }
+        "s-finish" => { let (k, _) = rip.extras.FINISH[at]; s.set.finish_action = k.clone(); s.save_settings() }
+        "chapter" => { let l = s.p.media.chapters.clone(); if at < l.len() { s.frame = rip.enc.round_even(l[at].start * s.p.video().fps()).to_u64() } }
+        "zoom" => s.zoom = [1u64, 2u64, 4u64, 8u64][std.num.min(at, 3)]
+        "ev-op" => if row < s.set.events.len() { s.set.events[row].op = rip.store.OPS[at].clone() }
+        "resize" => { let (w, h) = rip.calc.fit_pixels(s.p, [414720u64, 921600u64, 2073600u64, 3686400u64, 8294400u64][std.num.min(at, 4)]); s.p.width = w; s.p.height = h; rip.source.turn_on(mut s.p, "Resize"); s.stale = true }
+        _ => {}
+    }
+}
+
+/// Runs an entry of the menu: a page, an action of the window, a project command or a shell command.
+fn State.menu_run(mut s: State, line: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let w = rip.enc.words(line)
+    if w.is_empty() { return }
+    if w[0] == "run" {
+        let env = rip.job.env_of(s.p, rip.source.params(s.p), s.set, s.dir)
+        if !spawn(rip.macros.expand(env, line.trim()[3..line.trim().len()].trim(), .Shell)) { s.note = "The command could not be started." }
+        return
+    }
+    if w[0] == "page" { for (p, n) in PAGES { if w.len() > 1 && n == w[1] { s.page = p } }; return }
+    if rip.commands.exists(w[0]) { s.command_line(rip.enc.words(rip.macros.expand(rip.source.macro_env(s.p, s.set), line, .Shell))); return }
+    s.act(if w.len() > 1 { "${w[0]}-${w[1]}" } else { w[0].clone() }, 0)
+}
+
+fn State.act(mut s: State, what: str, at: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    match what {
+        "open" => s.pick("pick-source", false, false)
+        "menu" => if at < s.set.menu.len() { let c = s.set.menu[at].command.clone(); s.menu_run(c) }
+        "script" => if at < s.scripts.len() { s.launch("script", rip.cli.Task { project: s.p.clone(), what: s.scripts[at].clone() }) }
+        "scripts" => { let _: Option<()> = try std.sys.Fs.make_dir_all("${s.dir}/scripts"); s.find_scripts(); let _ = spawn("xdg-open ${rip.enc.esc("${s.dir}/scripts")}") }
+        "open-disc" => s.pick("pick-disc", true, false)
+        "open-image" => s.pick("pick-disc", false, false)
+        "merge" => s.pick("pick-merge", false, false)
+        "batch" => s.pick("pick-batch", false, false)
+        "open-project" => s.pick("pick-source", false, false)
+        "close" => { s.p = rip.store.load_template(s.dir, s.set.template, s.set.tools); s.path = ""; s.shot = ""; s.shot_w = 0; s.shot_h = 0; s.image = ui.ImageId.none(); s.note = "" }
+        "new-window" => { let _ = spawn(rip.enc.esc(s.me)) }
+        "exit" => s.quit = true
+        "pick-hard-subtitle" => s.pick("pick-hard-subtitle", false, false)
+        "split-jobs" => {
+            if s.p.ranges.is_empty() { s.note = "Cut the video first."; return }
+            let list = rip.commands.split(s.p)
+            for q in list { if rip.cli.queue(s.dir, q, s.set) is .Some(why) { s.note = why.clone(); return } }
+            s.note = "${list.len()} jobs were added."
+            s.page = .Jobs
+        }
+        "extract-hdr" => s.launch("hdr", rip.cli.Task { project: s.p.clone() })
+        "open-log" => { let f = s.p.temp("_blood-rip.log"); s.title = "Log"; s.text_ = rip.runner.last_lines(rip.store.read_text(f) ?? rip.store.read_text("${s.dir}/helper.log") ?? "There is no log yet.", 400); s.page = .Text }
+        "animate-gif" => s.pick("pick-gif", false, false)
+        "animate-apng" => s.pick("pick-apng", false, false)
+        "thumbnails" => if s.p.source.is_empty() { s.note = "Open a source first." } else { s.launch("thumbs", rip.cli.Task { project: rip.Project {}, files: [s.p.source.clone()] }) }
+        "clear-jobs" => for j in rip.store.jobs(s.dir) { if j.state != "Running" { let _: Option<()> = try rip.store.remove_job(s.dir, j.path) } }
+        "reset-settings" => { let kept: Option<()> = try rip.store.save_settings("${s.dir}/backup", s.set); if kept.is_none() { s.note = "The settings could not be backed up, so nothing was changed."; return }; s.set = rip.store.Settings { recent: s.set.recent.clone() }; s.set.tools.scan(""); s.save_settings(); s.note = "Settings are back to their defaults. The old ones are in the backup folder." }
+        "check-update" => s.launch("update", rip.cli.Task { project: rip.Project {} })
+        "playlist" => if at < s.playlists.len() { s.launch("disc", rip.cli.Task { project: s.p.clone(), files: [s.disc.clone()], what: s.playlists[at].name.clone() }) }
+        "compare-add" => s.pick("pick-compare", false, false)
+        "compare-both" => for f in [s.p.source.clone(), s.p.target.clone()] { if rip.files.exists(f) { s.compare_files([f.clone()]) } }
+        "compare-del" => if at < s.rivals.len() { let _ = s.rivals.try_remove(at); s.rival = 0 }
+        "compare" => s.rival = at
+        "compare-go" => for i in 0..s.rivals.len() { s.show_rival(i) }
+        "demux-pick" => s.pick("pick-demux", false, false)
+        "demux-dir" => s.pick("pick-demux-dir", true, false)
+        "demux-go" => { let l: Vec<str> = []; for x in s.ticked { l.push("$x") }; s.launch("demux", rip.cli.Task { project: rip.Project {}, files: [s.demux.source.clone(), s.demux_dir.clone()], what: std.text.join(l, " ") }) }
+        "media-file" => s.pick("pick-media", false, false)
+        "media-folder" => s.pick("pick-media", true, false)
+        "media-source" => if !s.p.source.is_empty() { s.launch("media", rip.cli.Task { project: rip.Project {}, files: [s.p.source.clone()] }) }
+        "save-png" => s.pick("pick-png", false, true)
+        "split-range" => {
+            // Cuts the range around the current frame in two, or the whole video.
+            let l: Vec<rip.Range> = if s.p.ranges.is_empty() { [rip.Range { start: 0, end: std.num.max(s.p.video().frames, 1) - 1 }] } else { s.p.ranges.clone() }
+            let o: Vec<rip.Range> = []
+            for r in l { if s.frame > r.start && s.frame <= r.end { o.push(rip.Range { start: r.start, end: s.frame - 1 }); o.push(rip.Range { start: s.frame, end: r.end }) } else { o.push(r) } }
+            s.p.ranges = o
+            s.stale = true
+        }
+        "cut-prev" | "cut-next" => {
+            let best: Option<u64> = .None
+            for r in s.p.ranges { for x in [r.start, r.end] {
+                if what == "cut-next" && x > s.frame { best = .Some(match best { .Some(b) => std.num.min(b, x), .None => x }) }
+                if what == "cut-prev" && x < s.frame { best = .Some(match best { .Some(b) => std.num.max(b, x), .None => x }) }
+            } }
+            if best is .Some(b) { s.frame = b; s.show_frame() }
+        }
+        "menu-add" => { s.set.menu.push(rip.commands.MenuItem { path: "Tools | New Entry", command: "run " }); s.save_settings() }
+        "menu-del" => { let _ = s.set.menu.try_remove(at); s.save_settings() }
+        "menu-up" => if at > 0 && at < s.set.menu.len() { let a = s.set.menu[at].clone(); s.set.menu[at] = s.set.menu[at - 1].clone(); s.set.menu[at - 1] = a; s.save_settings() }
+        "menu-reset" => { s.set.menu = rip.commands.default_menu(); s.save_settings() }
+        "open-path" => if !s.typed.trim().is_empty() { let f = s.typed.trim(); if rip.bluray.is_disc(f) { s.launch("scan", rip.cli.Task { project: s.p.clone(), files: [f] }) } else if is_project(f) { s.load(f) } else { s.launch("open", rip.cli.Task { project: s.p.clone(), files: [f] }) } }
+        "recent" => if at < s.set.recent.len() { s.launch("open", rip.cli.Task { project: s.p.clone(), files: [s.set.recent[at].clone()] }) }
+        "browse" => s.pick(["pick-target", "pick-audio", "pick-subtitle", "pick-cover", "pick-attachment", "pick-target-folder", "pick-temp"][at], at == 5 || at == 6, at == 0)
+        "save" => if s.path.is_empty() { s.pick("pick-project", false, true) } else { match try rip.store.save_project(s.path, s.p) { .Ok(_) => s.note = "Saved.", .Err(_) => s.note = "Could not write ${s.path}." } }
+        "save-as" => s.pick("pick-project", false, true)
+        "save-template" => {
+            let n = s.typed.trim()
+            if s.edit != "template-name" || !rip.files.is_valid_name(n) { s.note = "Type a name for the template."; return }
+            match try rip.store.save_project("${s.dir}/templates/$n.json", rip.store.as_template(s.p)) { .Ok(_) => { s.templates = rip.store.templates(s.dir); s.note = "Saved the template $n." }, .Err(_) => s.note = "Could not save the template." }
+        }
+        "auto-crop" => s.launch("crop", rip.cli.Task { project: s.p.clone() })
+        "smart-crop" => s.command_line(["smart-crop"])
+        "no-crop" => { rip.source.apply_crop(mut s.p, rip.Crop {}); s.stale = true }
+        "no-resize" => { if s.p.find_filter("Resize") is .Some(i) { s.p.filters[i].active = false }; let (w, h) = s.p.cropped(); s.p.width = w; s.p.height = h; s.stale = true }
+        "fix-height" => { s.p.height = rip.calc.round_mod(s.p.width.to_f64() / rip.calc.target_dar(s.p), s.p.opts.output_mod); s.stale = true }
+        "comp-check" => s.launch("check", rip.cli.Task { project: s.p.clone() })
+        "mark" => { s.mark = s.frame.to_i64() }
+        "cut" => if s.mark >= 0 {
+            let a = std.num.min(s.mark.to_u64(), s.frame)
+            let b = std.num.max(s.mark.to_u64(), s.frame)
+            s.p.ranges.push(rip.Range { start: a, end: b })
+            s.p.ranges.sort_by { x, y => x.start.cmp(y.start) }
+            s.mark = -1
+            s.stale = true
+        } else { s.note = "Mark the start first." }
+        "uncut" => { let _ = s.p.ranges.try_remove(at); s.stale = true }
+        "frame-go" => s.show_frame()
+        "filter-up" => if at > 1 && at < s.p.filters.len() { let a = s.p.filters[at].clone(); s.p.filters[at] = s.p.filters[at - 1].clone(); s.p.filters[at - 1] = a; s.stale = true }
+        "filter-del" => if at > 0 { let _ = s.p.filters.try_remove(at); s.stale = true }
+        "filter-line" => if at < s.p.filters.len() { s.p.filters[at].script.push("\n") }
+        "filter-save" => if at < s.p.filters.len() { s.set.filters.push(rip.store.SavedFilter { engine: s.p.engine, filter: s.p.filters[at].clone() }); s.save_settings(); s.note = "Saved to your own filters." }
+        "filter-own" => if at < s.set.filters.len() { let f = s.set.filters[at].filter.clone(); s.p.filters.push(f); s.stale = true }
+        "track" => s.track = at
+        "track-del" => { let _ = s.p.tracks.try_remove(at); s.track = 0 }
+        "track-up" => if at > 0 && at < s.p.tracks.len() { let a = s.p.tracks[at].clone(); s.p.tracks[at] = s.p.tracks[at - 1].clone(); s.p.tracks[at - 1] = a; s.track = at - 1 }
+        "track-add" => { let list = s.p.media.of(.Audio); if at < list.len() { s.p.tracks.push(rip.source.track_of(s.p.source, list[at], s.p.opts.audio_profile)); s.track = s.p.tracks.len() - 1 } }
+        "sub-del" => { let _ = s.p.subtitles.try_remove(at) }
+        "attachment-del" => { let _ = s.p.muxer.attachments.try_remove(at) }
+        "tag-add" => s.p.muxer.tags.push(rip.Value { key: "", value: "" })
+        "tag-del" => { let _ = s.p.muxer.tags.try_remove(at) }
+        "reset" => { s.p.values = []; s.edit = "" }
+        "save-encoder" => { s.set.encoders.push(rip.store.SavedEncoder { name: "${rip.enc.title(s.p.encoder)} ${s.set.encoders.len() + 1}", encoder: s.p.encoder.clone(), values: s.p.values.clone() }); s.save_settings(); s.note = "Saved as an encoder profile." }
+        "import" => if s.edit == "import" {
+            let bad = rip.source.import(mut s.p, s.typed)
+            s.balance()
+            s.note = if bad.is_empty() { "Imported." } else { "Unknown here: ${std.text.join(bad, ", ")}" }
+            s.edit = ""
+        }
+        "command" => s.command = if s.command.is_empty() { rip.job.preview(s.p, s.set, s.dir) } else { "" }
+        "next" => {
+            if s.tips.len() > 0 { if !s.tips[0].block { s.p.skipped.push(s.tips[0].title.clone()) } else { s.go_fix(s.tips[0].go) }; return }
+            match rip.cli.queue(s.dir, s.p, s.set) { .None => { s.note = ""; s.page = .Jobs }, .Some(why) => s.note = why.clone() }
+        }
+        "start" => { rip.runner.ask(s.dir, ""); s.paused = false; if !spawn("${rip.enc.esc(s.me)} process") { s.note = "Could not start the worker." } }
+        "abort" | "skip" | "finish" => { rip.cli.signal_all(s.dir, "CONT"); s.paused = false; rip.runner.ask(s.dir, what) }
+        "pause" => { rip.cli.signal_all(s.dir, if s.paused { "CONT" } else { "STOP" }); s.paused = !s.paused }
+        "job-up" | "job-down" => if at < s.jobs.len() { let _: Option<()> = try rip.store.move_job(s.dir, s.jobs[at].path, what == "job-up") }
+        "job-del" => if at < s.jobs.len() { let _: Option<()> = try rip.store.remove_job(s.dir, s.jobs[at].path) }
+        "job-retry" => if at < s.jobs.len() { let _: Option<()> = try rip.store.set_job(s.dir, s.jobs[at].path, true, "Waiting", "") }
+        "job-load" => if at < s.jobs.len() { let f = s.jobs[at].path.clone(); s.load(f); s.page = .Main }
+        "logs" => { let _ = spawn("xdg-open ${rip.enc.esc("${s.dir}/logs")}") }
+        "play" => { let _ = spawn("xdg-open ${rip.enc.esc(s.p.source)}") }
+        "scan" => { s.set.tools.scan(s.set.apps_dir); s.save_settings() }
+        "save-settings" => { s.save_settings(); s.note = "Saved." }
+        "ev-add" => { s.set.events.push(rip.store.Event {}); s.save_settings() }
+        "ev-del" => { let _ = s.set.events.try_remove(at); s.save_settings() }
+        _ => {}
+    }
+    s.jobs = rip.store.jobs(s.dir)
+}
+
+fn State.go_fix(mut s: State, go: rip.assistant.Go) {
+    s.page = match go { .Open | .Target | .Resize | .Nothing => .Main, .Crop | .Preview => .Picture, .Filters => .Filters, .Encoder | .CompCheck => .Encoder, .Container => .Container, .Audio => .Audio, .Tools => .Tools }
+}
+
+/// Reads what the worker reports.
+fn State.poll(mut s: State) needs { std.sys.Fs } {
+    s.jobs = rip.store.jobs(s.dir)
+    let list: Vec<rip.runner.Status> = []
+    for f in rip.files.list("${s.dir}/status") {
+        let x: Option<rip.runner.Status> = try std.json.decode<rip.runner.Status>(rip.store.read_text("${s.dir}/status/$f") ?? "")
+        if x is .Some(v) { list.push(v.clone()) }
+    }
+    s.status = list
+}
+pub fn State.working(s: State) -> bool { for j in s.jobs { if j.state == "Running" { return true } }; !s.status.is_empty() }
+
+pub fn State.update(mut s: State, m: Msg) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let was = s.menu.clone()
+    if m != .Tick { s.menu = "" }
+    match m {
+        .Tick => {
+            s.collect()
+            s.poll()
+            if s.stale && !s.running("refresh") && !s.p.source.is_empty() { s.stale = false; s.launch("refresh", rip.cli.Task { project: s.p.clone() }) }
+            return
+        }
+        .Go(p) => { s.page = p; s.search = ""; s.edit = ""; s.group = ""; if p == .Picture && s.shot.is_empty() { s.show_frame() } }
+        .Menu(id) => s.menu = if was == id { "" } else { id.clone() }
+        .Text { id, text } => { s.text(id, text); if id == "frame" || id == "time" { s.show_frame() }; if id == "cframe" { for i in 0..s.rivals.len() { s.show_rival(i) } }; if id.starts_with("menu-") || id.starts_with("dm-") || id.starts_with("an-") { s.save_settings() }; if id.starts_with("s-") || id.starts_with("tool") || id.starts_with("ev-") { s.save_settings() } }
+        .Pick { id, at } => { s.edit = ""; s.choose(id, at); if id == "chapter" { s.show_frame() }; if id == "zoom" { for i in 0..s.rivals.len() { s.show_rival(i) } }; if id.starts_with("ev-") { s.save_settings() } }
+        .Flip(id) => { s.flip(id); if id == "filtered" { s.show_frame() }; if id == "dark" || id == "s-notify" || id.starts_with("dm-") || id.starts_with("ev-") { s.save_settings() } }
+        .Do { what, at } => { s.act(what, at); if what != "import" && what != "save-template" { s.edit = "" } }
+        .Group(g) => { s.group = g.clone(); s.search = "" }
+        .Param { owner, id, value } => { s.edit = ""; s.set_param(owner, id) { mut e => let i = e.at(id); e.set_num(id, std.num.clamp(value, e.defs[i].min, e.defs[i].max)) } }
+        .Seek(d) => { let n = s.frame.to_i64() + d; s.edit = ""; s.frame = std.num.clamp(n, 0, std.num.max(s.p.video().frames, 1).to_i64() - 1).to_u64(); s.show_frame() }
+        .Tip(i) => if i < s.tips.len() { s.go_fix(s.tips[i].go) }
+    }
+    if !s.command.is_empty() && m != .Tick && !(m is .Do { .. }) { s.command = rip.job.preview(s.p, s.set, s.dir) }
+    s.look()
+}

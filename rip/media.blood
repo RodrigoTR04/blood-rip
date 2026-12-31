@@ -1,0 +1,256 @@
+/// What a media file contains, read with `ffprobe`.
+namespace rip.media
+
+@derive(Copy, Eq, Show, std.Json) pub enum Kind { Video, Audio, Subtitle, Attachment, Other }
+
+@derive(std.Json, Eq, Show)
+pub struct Stream {
+    pub index: u64 = 0
+    /// Position among the streams of its kind, as in `0:a:1`.
+    pub nth: u64 = 0
+    /// The packet id in transport streams, else 0.
+    pub pid: u64 = 0
+    pub kind: Kind = .Other
+    pub codec: str = ""
+    pub profile: str = ""
+    pub lang: str = "und"
+    pub title: str = ""
+    pub default: bool = false
+    pub forced: bool = false
+    pub bit_rate: u64 = 0
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub fps_num: u64 = 0
+    pub fps_den: u64 = 1
+    pub vfr: bool = false
+    pub frames: u64 = 0
+    pub bits: u64 = 8
+    pub pix_fmt: str = ""
+    pub sar_x: u64 = 1
+    pub sar_y: u64 = 1
+    pub scan: str = "Progressive"
+    pub primaries: str = ""
+    pub transfer: str = ""
+    pub matrix: str = ""
+    pub range: str = ""
+    pub chroma_loc: str = ""
+    /// `G(..)B(..)R(..)WP(..)L(..)` in x265 units, or empty.
+    pub mastering: str = ""
+    pub max_cll: u64 = 0
+    pub max_fall: u64 = 0
+    pub dv_profile: u64 = 0
+    pub hdr10plus: bool = false
+    pub channels: u64 = 0
+    pub layout: str = ""
+    pub rate: u64 = 0
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Chapter { pub start: f64 = 0.0, pub end: f64 = 0.0, pub title: str = "" }
+
+@derive(std.Json, Eq, Show)
+pub struct Media {
+    pub path: str = ""
+    pub format: str = ""
+    pub title: str = ""
+    pub seconds: f64 = 0.0
+    pub bytes: u64 = 0
+    pub bit_rate: u64 = 0
+    pub streams: Vec<Stream> = []
+    pub chapters: Vec<Chapter> = []
+}
+
+pub fn Stream.fps(s: Stream) -> f64 { if s.fps_den == 0 { 0.0 } else { s.fps_num.to_f64() / s.fps_den.to_f64() } }
+
+pub fn Media.of(m: Media, kind: Kind) -> Vec<Stream> {
+    let out: Vec<Stream> = []
+    for s in m.streams { if s.kind == kind { out.push(s.clone()) } }
+    out
+}
+pub fn Media.video(m: Media) -> Option<Stream> {
+    for s in m.streams { if s.kind == .Video { return .Some(s.clone()) } }
+    .None
+}
+
+/// The elementary-stream file extension for a codec, as demuxers name it.
+pub fn Stream.ext(s: Stream) -> str {
+    match s.codec {
+        "h264" => "h264", "hevc" => "hevc", "vvc" => "vvc", "av1" | "vp8" | "vp9" => "ivf", "mpeg2video" | "mpeg1video" => "m2v"
+        "aac" => "m4a", "ac3" => "ac3", "eac3" => "eac3", "truehd" | "mlp" => "thd", "flac" => "flac", "mp3" => "mp3", "mp2" => "mp2", "opus" => "opus", "vorbis" => "ogg", "ac4" => "ac4"
+        "dts" => if s.profile.contains("MA") { "dtsma" } else if s.profile.contains("HRA") { "dtshr" } else { "dts" }
+        "subrip" | "mov_text" | "text" => "srt", "ass" | "ssa" => "ass", "hdmv_pgs_subtitle" => "sup", "dvd_subtitle" => "mkv", "webvtt" => "vtt"
+        c => if s.kind == .Audio && c.starts_with("pcm_") { "wav" } else { "mkv" }
+    }
+}
+
+fn text(v: std.json.Value, key: str) -> str {
+    let .Some(x) = try_get(v, key) else { return "" }
+    match x {
+        .Str(s) => s.clone()
+        _ => { let e = x.encode(); if e == "null" { "" } else { e } }
+    }
+}
+fn try_get(v: std.json.Value, key: str) -> Option<std.json.Value> { let r: Option<std.json.Value> = try v.get(key); r }
+fn uint(v: std.json.Value, key: str) -> u64 { std.num.parse_u64(text(v, key)) ?? 0 }
+fn real(v: std.json.Value, key: str) -> f64 { std.num.parse_f64(text(v, key)) ?? 0.0 }
+
+fn list_of(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let .Some(a) = try_get(v, key) else { return out }
+    let i: u64 = 0
+    while true {
+        let item: Option<std.json.Value> = try a.at(i)
+        match move item { .Some(x) => out.push(x), .None => break }
+        i += 1
+    }
+    out
+}
+
+/// Reads `24000/1001` or `16:9`.
+pub fn ratio(s: str) -> (u64, u64) {
+    for sep in ["/", ":"] {
+        let parts = s.split(sep)
+        if parts.len() == 2 { return (std.num.parse_u64(parts[0]) ?? 0, std.num.parse_u64(parts[1]) ?? 0) }
+    }
+    (std.num.parse_u64(s) ?? 0, 1)
+}
+
+fn scaled(v: std.json.Value, key: str, unit: f64) -> u64 {
+    let (n, d) = ratio(text(v, key))
+    if d == 0 { 0 } else { rip.enc.round_even(n.to_f64() / d.to_f64() * unit).to_u64() }
+}
+
+fn bits_of(pix: str) -> u64 {
+    for (mark, bits) in [("p10", 10u64), ("p12", 12u64), ("p14", 14u64), ("p16", 16u64), ("p9", 9u64), ("p010", 10u64), ("p012", 12u64), ("p016", 16u64)] { if pix.contains(mark) { return bits } }
+    8
+}
+
+fn hex(s: str) -> u64 {
+    let v: u64 = 0
+    for i in 0..std.num.min(s.len(), 8) { let c = s.byte(i); v = v * 16 + (if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { 0 }).to_u64() }
+    v
+}
+
+fn stream_of(v: std.json.Value) -> Stream {
+    let s = Stream { index: uint(v, "index"), codec: text(v, "codec_name"), profile: text(v, "profile"), bit_rate: uint(v, "bit_rate") }
+    s.kind = match text(v, "codec_type") { "video" => .Video, "audio" => .Audio, "subtitle" => .Subtitle, "attachment" => .Attachment, _ => .Other }
+    let pid = text(v, "id")
+    if pid.starts_with("0x") { s.pid = hex(pid[2..pid.len()].clone()) }
+    if try_get(v, "tags") is .Some(t) {
+        let lang = text(t, "language")
+        if !lang.is_empty() { s.lang = lang }
+        s.title = text(t, "title")
+        if s.bit_rate == 0 { s.bit_rate = uint(t, "BPS") }
+        s.frames = uint(t, "NUMBER_OF_FRAMES")
+    }
+    if try_get(v, "disposition") is .Some(d) {
+        s.default = uint(d, "default") == 1
+        s.forced = uint(d, "forced") == 1
+        // Cover art is a one-picture video stream.
+        if uint(d, "attached_pic") == 1 { s.kind = .Attachment }
+    }
+    if s.kind == .Audio {
+        s.channels = uint(v, "channels")
+        s.layout = text(v, "channel_layout")
+        s.rate = uint(v, "sample_rate")
+        s.bits = std.num.max(uint(v, "bits_per_raw_sample"), uint(v, "bits_per_sample"))
+    }
+    if s.kind != .Video { return s }
+    s.width = uint(v, "width")
+    s.height = uint(v, "height")
+    let (rn, rd) = ratio(text(v, "r_frame_rate"))
+    let (an, ad) = ratio(text(v, "avg_frame_rate"))
+    s.fps_num = if an > 0 { an } else { rn }
+    s.fps_den = if an > 0 { ad } else { rd }
+    if an > 0 && rn > 0 && ad > 0 && rd > 0 {
+        let a = an.to_f64() / ad.to_f64()
+        let r = rn.to_f64() / rd.to_f64()
+        // Containers round timestamps, so nearly equal rates are the same constant rate.
+        if std.f64.abs(a - r) / r < 0.001 { s.fps_num = rn; s.fps_den = rd } else { s.vfr = true }
+    }
+    let nb = uint(v, "nb_frames")
+    if nb > 0 { s.frames = nb }
+    s.pix_fmt = text(v, "pix_fmt")
+    s.bits = bits_of(s.pix_fmt)
+    let (sx, sy) = ratio(text(v, "sample_aspect_ratio"))
+    if sx > 0 && sy > 0 { s.sar_x = sx; s.sar_y = sy }
+    s.scan = match text(v, "field_order") { "tt" | "tb" => "Interlaced TFF", "bb" | "bt" => "Interlaced BFF", _ => "Progressive" }
+    s.primaries = text(v, "color_primaries")
+    s.transfer = text(v, "color_transfer")
+    s.matrix = text(v, "color_space")
+    s.range = text(v, "color_range")
+    s.chroma_loc = text(v, "chroma_location")
+    s
+}
+
+fn side_data(mut s: Stream, d: std.json.Value) {
+    let kind = text(d, "side_data_type")
+    if kind.contains("Mastering display") && !text(d, "red_x").is_empty() {
+        let c: f64 = 50000.0
+        s.mastering = "G(${scaled(d, "green_x", c)},${scaled(d, "green_y", c)})B(${scaled(d, "blue_x", c)},${scaled(d, "blue_y", c)})R(${scaled(d, "red_x", c)},${scaled(d, "red_y", c)})WP(${scaled(d, "white_point_x", c)},${scaled(d, "white_point_y", c)})L(${scaled(d, "max_luminance", 10000.0)},${scaled(d, "min_luminance", 10000.0)})"
+    }
+    if kind.contains("Content light") { s.max_cll = uint(d, "max_content"); s.max_fall = uint(d, "max_average") }
+    if kind.contains("DOVI") { s.dv_profile = uint(d, "dv_profile") }
+    if kind.contains("2094-40") { s.hdr10plus = true }
+}
+
+/// Builds a [[rip.media.Media]] from `ffprobe` JSON.
+pub fn parse(path: str, json: str) -> Media fails { std.json.Bad } {
+    let v = std.json.decode<std.json.Value>(json)?
+    let m = Media { path: path.clone() }
+    if try_get(v, "format") is .Some(f) {
+        m.format = text(f, "format_name")
+        m.seconds = real(f, "duration")
+        m.bytes = uint(f, "size")
+        m.bit_rate = uint(f, "bit_rate")
+        if try_get(f, "tags") is .Some(t) { m.title = text(t, "title") }
+    }
+    let counts: [u64; 5] = [0, 0, 0, 0, 0]
+    for sv in list_of(v, "streams") {
+        let s = stream_of(sv)
+        for d in list_of(sv, "side_data_list") { side_data(mut s, d) }
+        let k: u64 = match s.kind { .Video => 0, .Audio => 1, .Subtitle => 2, .Attachment => 3, .Other => 4 }
+        s.nth = counts[k]
+        counts[k] += 1
+        if s.kind == .Video {
+            // HDR metadata often sits on the first frame instead of the stream.
+            for fv in list_of(v, "frames") { for d in list_of(fv, "side_data_list") { side_data(mut s, d) } }
+            // The container's length includes longer audio, so prefer the stream's own.
+            let own = match try_get(sv, "tags") { .Some(t) => rip.subtitle.time(text(t, "DURATION")) ?? 0.0, .None => 0.0 }
+            if own == 0.0 { own = real(sv, "duration") }
+            if s.frames == 0 && own > 0.0 { s.frames = rip.enc.round_even(own * s.fps()).to_u64() }
+            if s.frames == 0 { s.frames = rip.enc.round_even(m.seconds * s.fps()).to_u64() }
+            if s.bit_rate == 0 && m.bit_rate > 0 { s.bit_rate = m.bit_rate }
+        }
+        m.streams.push(s)
+    }
+    for c in list_of(v, "chapters") {
+        let title = match try_get(c, "tags") { .Some(t) => text(t, "title"), .None => "" }
+        m.chapters.push(Chapter { start: real(c, "start_time"), end: real(c, "end_time"), title })
+    }
+    m
+}
+
+@derive(Show, Eq) pub enum ProbeError { NotFound { path: str }, Unreadable { why: str } }
+
+pub fn probe(ffprobe: str, path: str) -> Media needs { std.sys.Process, std.sys.Fs } fails { ProbeError } {
+    if !rip.files.exists(path) { fail ProbeError.NotFound { path: path.clone() } }
+    let cmd = std.sys.command(ffprobe)
+    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-show_frames", "-read_intervals", "%+#1", "-select_streams", "v:0", "-of", "json", path.clone()]
+    // The frame query must not hide the other streams, so ask for those separately.
+    let all = std.sys.command(ffprobe)
+    all.args = ["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", path.clone()]
+    let out = std.sys.Process.run_status(all) catch { std.sys.IoError { .. } => fail ProbeError.Unreadable { why: "could not start $ffprobe" } }
+    if out.status != .Code(0) { fail ProbeError.Unreadable { why: out.stderr.trim() } }
+    let m = parse(path, out.stdout) catch { std.json.Bad { .. } => fail ProbeError.Unreadable { why: "ffprobe returned unexpected output" } }
+    let first = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return m }
+    let v: Option<std.json.Value> = try std.json.decode<std.json.Value>(first.stdout)
+    if v is .Some(j) {
+        for i in 0..m.streams.len() {
+            if m.streams[i].kind == .Video && m.streams[i].nth == 0 {
+                for fv in list_of(j, "frames") { for d in list_of(fv, "side_data_list") { side_data(mut m.streams[i], d) } }
+            }
+        }
+    }
+    m
+}

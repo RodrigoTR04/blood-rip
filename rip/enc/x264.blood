@@ -1,0 +1,266 @@
+/// x264 parameters, translated from StaxRip's `x264Params`.
+namespace rip.enc.x264
+
+pub fn defs() -> Vec<rip.enc.Param> {
+    let d: Vec<rip.enc.Param> = Vec.with_capacity(161)
+    defs_0(mut d)
+    defs_1(mut d)
+    defs_2(mut d)
+    defs_3(mut d)
+    defs_4(mut d)
+    d
+}
+
+fn defs_0(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "Mode", kind: .Opt, key: "Mode", path: "Basic", text: "Mode", help_switch: "--bitrate", switches: ["--bitrate", "--qp", "--crf", "--pass", "--stats", "-q", "-B", "-p"], options: ["Bitrate", "Quantizer", "Quality", "Two Pass", "Three Pass"], init: 2.0 })
+    d.push(rip.enc.Param { id: "Preset", kind: .Opt, key: "--preset", path: "Basic", text: "Preset", switch: "--preset", help_switch: "--preset", options: ["Ultra Fast", "Super Fast", "Very Fast", "Faster", "Fast", "Medium", "Slow", "Slower", "Very Slow", "Placebo"], init: 5.0, def: 5.0 })
+    d.push(rip.enc.Param { id: "Tune", kind: .Opt, key: "--tune", path: "Basic", text: "Tune", switch: "--tune", help_switch: "--tune", options: ["None", "Film", "Animation", "Grain", "Still Image", "PSNR", "SSIM", "Fast Decode", "Zero Latency", "TouHou"] })
+    d.push(rip.enc.Param { id: "--output-depth", kind: .Opt, key: "--output-depth", path: "Basic", text: "Depth", switch: "--output-depth", help_switch: "--output-depth", options: ["8-Bit", "10-Bit"], values: ["8", "10"] })
+    d.push(rip.enc.Param { id: "Profile", kind: .Opt, key: "--profile", path: "Basic", text: "Profile", switch: "--profile", help_switch: "--profile", options: ["Automatic", "Baseline", "Main", "High", "High 10", "High 422", "High 444"] })
+    d.push(rip.enc.Param { id: "--level", kind: .Opt, key: "--level", path: "Basic", text: "Level", switch: "--level", help_switch: "--level", options: ["Automatic", "1", "1.1", "1.2", "1.3", "2", "2.1", "2.2", "3", "3.1", "3.2", "4", "4.1", "4.2", "5", "5.1", "5.2", "6", "6.1", "6.2"] })
+    d.push(rip.enc.Param { id: "Quant", kind: .Num, key: "Quant", path: "Basic", text: "Quality", help_switch: "--crf", switches: ["--crf", "--qp"], init: 20.0, def: 23.0, min: 0.0, max: 69.0, step: 0.5, decimals: 1, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.sel("Mode") == 1) || (p.sel("Mode") == 2)) }) })
+    d.push(rip.enc.Param { id: "Bitrate", kind: .Num, key: "Bitrate--bitrate", path: "Basic", text: "Bitrate", help_switch: "--bitrate", init: 5000.0, def: 5000.0, min: 0.0, max: 1000000.0, step: 100.0, visible: .Some({ (p: rip.enc.Params) -> bool => ((p.sel("Mode") != 1) && (p.sel("Mode") != 2)) }) })
+    d.push(rip.enc.Param { id: "Trellis", kind: .Opt, key: "--trellis", path: "Analysis", text: "Trellis", switch: "--trellis", help_switch: "--trellis", switches: ["-t"], options: ["Disabled", "Enabled only on the final encode of a MB", "Enabled on all mode decisions"], int_value: true })
+    d.push(rip.enc.Param { id: "CQM", kind: .Opt, key: "--cqm", path: "Analysis", text: "Quant Matrice Preset", switch: "--cqm", help_switch: "--cqm", options: ["Flat", "JVT"] })
+    d.push(rip.enc.Param { id: "I4x4", key: "i4x4", path: "Analysis", text: "i4x4", help_switch: "--partitions", switches: ["--partitions", "-A"], args: .Some({ (p: rip.enc.Params) -> str => get_partitions_arg(p) }), import: .Some(import_partitions) })
+    d.push(rip.enc.Param { id: "P4x4", key: "p4x4", path: "Analysis", text: "p4x4", help_switch: "--partitions", switches: ["--partitions", "-A"] })
+    d.push(rip.enc.Param { id: "B8x8", key: "b8x8", path: "Analysis", text: "b8x8", help_switch: "--partitions", switches: ["--partitions", "-A"] })
+    d.push(rip.enc.Param { id: "I8x8", key: "i8x8", path: "Analysis", text: "i8x8", help_switch: "--partitions", switches: ["--partitions", "-A"] })
+    d.push(rip.enc.Param { id: "P8x8", key: "p8x8", path: "Analysis", text: "p8x8", help_switch: "--partitions", switches: ["--partitions", "-A"] })
+    d.push(rip.enc.Param { id: "_8x8dct", key: "--8x8dct", path: "Analysis", text: "8x8dct", switch: "--8x8dct", no_switch: "--no-8x8dct", help_switch: "--8x8dct" })
+    d.push(rip.enc.Param { id: "Psy", key: "--psy-rd", path: "Analysis", text: "Psy RD", switch: "--psy-rd", no_switch: "--no-psy", help_switch: "--psy-rd", args: .Some({ (p: rip.enc.Params) -> str => args_psy(p) }), import: .Some(import_psy) })
+    d.push(rip.enc.Param { id: "PsyRD", kind: .Num, key: "     RD", path: "Analysis", text: "RD", step: 0.05, decimals: 2 })
+    d.push(rip.enc.Param { id: "PsyTrellis", kind: .Num, key: "     Trellis", path: "Analysis", text: "Trellis", step: 0.05, decimals: 2 })
+    d.push(rip.enc.Param { id: "Fastpskip", key: "Fast Pskip", path: "Analysis", text: "Fast Pskip", no_switch: "--no-fast-pskip", help_switch: "--no-fast-pskip" })
+    d.push(rip.enc.Param { id: "MixedRefs", key: "Mixed References", path: "Analysis", text: "Mixed References", no_switch: "--no-mixed-refs", help_switch: "--no-mixed-refs" })
+    d.push(rip.enc.Param { id: "DeadzoneInter", kind: .Num, key: "--deadzone-inter", path: "Analysis 2", text: "Deadzone Inter", switch: "--deadzone-inter", help_switch: "--deadzone-inter", min: 0.0, max: 32.0 })
+    d.push(rip.enc.Param { id: "DeadzoneIntra", kind: .Num, key: "--deadzone-intra", path: "Analysis 2", text: "Deadzone Intra", switch: "--deadzone-intra", help_switch: "--deadzone-intra", min: 0.0, max: 32.0 })
+    d.push(rip.enc.Param { id: "--mvrange", kind: .Num, key: "--mvrange", path: "Analysis 2", text: "MV Range", switch: "--mvrange", help_switch: "--mvrange", init: -1.0, def: -1.0 })
+    d.push(rip.enc.Param { id: "--mvrange-thread", kind: .Num, key: "--mvrange-thread", path: "Analysis 2", text: "MV Range Thread", switch: "--mvrange-thread", help_switch: "--mvrange-thread", init: -1.0, def: -1.0 })
+    d.push(rip.enc.Param { id: "--nr", kind: .Num, key: "--nr", path: "Analysis 2", text: "Noise Reduction", switch: "--nr", help_switch: "--nr" })
+    d.push(rip.enc.Param { id: "--zones", kind: .Str, key: "--zones", path: "Rate Control", text: "Zones", switch: "--zones", help_switch: "--zones" })
+    d.push(rip.enc.Param { id: "AqMode", kind: .Opt, key: "--aq-mode", path: "Rate Control", text: "AQ Mode", switch: "--aq-mode", help_switch: "--aq-mode", options: ["Disabled", "Variance AQ", "Auto-variance AQ", "Auto-variance AQ with bias to dark scenes"], int_value: true })
+    d.push(rip.enc.Param { id: "AqStrength", kind: .Num, key: "--aq-strength", path: "Rate Control", text: "AQ Strength", switch: "--aq-strength", help_switch: "--aq-strength", step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "AqBiasStrength", kind: .Num, key: "--aq-bias-strength", path: "Rate Control", text: "AQ Bias Strength", switch: "--aq-bias-strength", help_switch: "--aq-bias-strength", init: 1.0, def: 1.0, min: 0.0, max: 3.0, step: 0.05, decimals: 2, visible: .Some({ (p: rip.enc.Params) -> bool => (p.sel("AqMode") == 3) }) })
+    d.push(rip.enc.Param { id: "Ipratio", kind: .Num, key: "--ipratio", path: "Rate Control", text: "IP Ratio", switch: "--ipratio", help_switch: "--ipratio", step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "Pbratio", kind: .Num, key: "--pbratio", path: "Rate Control", text: "PB Ratio", switch: "--pbratio", help_switch: "--pbratio", step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "Qcomp", kind: .Num, key: "--qcomp", path: "Rate Control", text: "QComp", switch: "--qcomp", help_switch: "--qcomp", step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "--vbv-maxrate", kind: .Num, key: "--vbv-maxrate", path: "Rate Control", text: "VBV Maxrate", switch: "--vbv-maxrate", help_switch: "--vbv-maxrate" })
+    d.push(rip.enc.Param { id: "--vbv-bufsize", kind: .Num, key: "--vbv-bufsize", path: "Rate Control", text: "VBV Bufsize", switch: "--vbv-bufsize", help_switch: "--vbv-bufsize" })
+    d.push(rip.enc.Param { id: "--vbv-init", kind: .Num, key: "--vbv-init", path: "Rate Control", text: "VBV Init", switch: "--vbv-init", help_switch: "--vbv-init", init: 0.9, def: 0.9, min: 0.5, max: 1.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "--crf-max", kind: .Num, key: "--crf-max", path: "Rate Control", text: "Maximum CRF", switch: "--crf-max", help_switch: "--crf-max" })
+    d.push(rip.enc.Param { id: "--qpmin", kind: .Num, key: "--qpmin", path: "Rate Control", text: "Minimum QP", switch: "--qpmin", help_switch: "--qpmin" })
+    d.push(rip.enc.Param { id: "--qpmax", kind: .Num, key: "--qpmax", path: "Rate Control", text: "Maximum QP", switch: "--qpmax", help_switch: "--qpmax", init: 69.0, def: 69.0 })
+    d.push(rip.enc.Param { id: "--fade-compensate", kind: .Num, key: "--fade-compensate", path: "Rate Control", text: "Fade Compensate", switch: "--fade-compensate", help_switch: "--fade-compensate", min: -1.0, max: 10.0, step: 0.05, decimals: 2 })
+}
+
+fn defs_1(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "--qpstep", kind: .Num, key: "--qpstep", path: "Rate Control 2", text: "QP Step", switch: "--qpstep", help_switch: "--qpstep", init: 4.0, def: 4.0 })
+    d.push(rip.enc.Param { id: "--ratetol", kind: .Num, key: "--ratetol", path: "Rate Control 2", text: "Rate Tolerance", switch: "--ratetol", help_switch: "--ratetol", init: 1.0, def: 1.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "--chroma-qp-offset", kind: .Num, key: "--chroma-qp-offset", path: "Rate Control 2", text: "Chroma QP Offset", switch: "--chroma-qp-offset", help_switch: "--chroma-qp-offset" })
+    d.push(rip.enc.Param { id: "--cplxblur", kind: .Num, key: "--cplxblur", path: "Rate Control 2", text: "T. Blur Complexity", switch: "--cplxblur", help_switch: "--cplxblur", init: 20.0, def: 20.0, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "--qblur", kind: .Num, key: "--qblur", path: "Rate Control 2", text: "Temp. Blur Quants", switch: "--qblur", help_switch: "--qblur", init: 0.5, def: 0.5, step: 0.1, decimals: 1 })
+    d.push(rip.enc.Param { id: "Mbtree", key: "MB Tree", path: "Rate Control 2", text: "MB Tree", no_switch: "--no-mbtree", help_switch: "--no-mbtree" })
+    d.push(rip.enc.Param { id: "--cqm4", key: "--cqm4", path: "Rate Control 2", text: "Set all 4x4 quant matrices", switch: "--cqm4", help_switch: "--cqm4" })
+    d.push(rip.enc.Param { id: "--cqm8", key: "--cqm8", path: "Rate Control 2", text: "Set all 8x8 quant matrices", switch: "--cqm8", help_switch: "--cqm8" })
+    d.push(rip.enc.Param { id: "--qpfile", kind: .Str, key: "--qpfile", path: "Rate Control 3", text: "QP File", switch: "--qpfile", help_switch: "--qpfile", browse: true })
+    d.push(rip.enc.Param { id: "--cqmfile", kind: .Str, key: "--cqmfile", path: "Rate Control 3", text: "CQM File", switch: "--cqmfile", help_switch: "--cqmfile", browse: true })
+    d.push(rip.enc.Param { id: "--cqm4i", kind: .Str, key: "--cqm4i", path: "Rate Control 3", text: "cqm4i", switch: "--cqm4i", help_switch: "--cqm4i" })
+    d.push(rip.enc.Param { id: "--cqm4p", kind: .Str, key: "--cqm4p", path: "Rate Control 3", text: "cqm4p", switch: "--cqm4p", help_switch: "--cqm4p" })
+    d.push(rip.enc.Param { id: "--cqm8i", kind: .Str, key: "--cqm8i", path: "Rate Control 3", text: "cqm8i", switch: "--cqm8i", help_switch: "--cqm8i" })
+    d.push(rip.enc.Param { id: "--cqm8p", kind: .Str, key: "--cqm8p", path: "Rate Control 3", text: "cqm8p", switch: "--cqm8p", help_switch: "--cqm8p" })
+    d.push(rip.enc.Param { id: "--cqm4iy", kind: .Str, key: "--cqm4iy", path: "Rate Control 3", text: "cqm4iy", switch: "--cqm4iy", help_switch: "--cqm4iy" })
+    d.push(rip.enc.Param { id: "--cqm4ic", kind: .Str, key: "--cqm4ic", path: "Rate Control 3", text: "cqm4ic", switch: "--cqm4ic", help_switch: "--cqm4ic" })
+    d.push(rip.enc.Param { id: "--cqm4py", kind: .Str, key: "--cqm4py", path: "Rate Control 3", text: "cqm4py", switch: "--cqm4py", help_switch: "--cqm4py" })
+    d.push(rip.enc.Param { id: "--cqm4pc", kind: .Str, key: "--cqm4pc", path: "Rate Control 3", text: "cqm4pc", switch: "--cqm4pc", help_switch: "--cqm4pc" })
+    d.push(rip.enc.Param { id: "Subme", kind: .Opt, key: "--subme", path: "Motion Search", text: "Subpel Refinement", switch: "--subme", help_switch: "--subme", switches: ["-m"], options: ["0: Fullpel only (not recommended)", "1: SAD mode decision, one qpel iteration", "2: SATD mode decision", "3: Progressively more qpel", "4: Progressively more qpel", "5: Progressively more qpel", "6: RD mode decision for I/P-frames", "7: RD mode decision for all frames", "8: RD refinement for I/P-frames", "9: RD refinement for all frames", "10: QP-RD - requires trellis=2, aq-mode>0", "11: Full RD disable all early terminations"], int_value: true })
+    d.push(rip.enc.Param { id: "Me_", kind: .Opt, key: "--me", path: "Motion Search", text: "Motion Search Method", switch: "--me", help_switch: "--me", options: ["Diamond Search, Radius 1 (fast)", "Hexagonal Search, Radius 2", "Uneven Multi-Hexagon Search", "Exhaustive Search", "Hadamard Exhaustive Search (slow)"], values: ["dia", "hex", "umh", "esa", "tesa"] })
+    d.push(rip.enc.Param { id: "Weightp", kind: .Opt, key: "--weightp", path: "Motion Search", text: "Weight P Prediction", switch: "--weightp", help_switch: "--weightp", options: ["Disabled", "Weighted refs", "Weighted refs + Duplicates"], int_value: true })
+    d.push(rip.enc.Param { id: "Direct", kind: .Opt, key: "--direct", path: "Motion Search", text: "Direct MV Prediction", switch: "--direct", help_switch: "--direct", options: ["None", "Spatial", "Temporal", "Auto"] })
+    d.push(rip.enc.Param { id: "Merange", kind: .Num, key: "--merange", path: "Motion Search", text: "ME Range", switch: "--merange", help_switch: "--merange" })
+    d.push(rip.enc.Param { id: "Weightb", key: "Weighted prediction for B-frames", path: "Motion Search", text: "Weighted prediction for B-frames", no_switch: "--no-weightb", help_switch: "--no-weightb" })
+    d.push(rip.enc.Param { id: "Use chroma in motion estimation", key: "Use chroma in motion estimation", path: "Motion Search", text: "Use chroma in motion estimation", no_switch: "--no-chroma-me", help_switch: "--no-chroma-me", init: 1.0, def: 1.0 })
+    d.push(rip.enc.Param { id: "BAdapt", kind: .Opt, key: "--b-adapt", path: "Slice Decision", text: "B-Adapt", switch: "--b-adapt", help_switch: "--b-adapt", options: ["Disabled", "Fast", "Optimal"], int_value: true })
+    d.push(rip.enc.Param { id: "--b-pyramid", kind: .Opt, key: "--b-pyramid", path: "Slice Decision", text: "B-Pyramid", switch: "--b-pyramid", help_switch: "--b-pyramid", options: ["None", "Strict", "Normal"], init: 2.0, def: 2.0 })
+    d.push(rip.enc.Param { id: "BFrames", kind: .Num, key: "--bframes", path: "Slice Decision", text: "B-Frames", switch: "--bframes", help_switch: "--bframes", switches: ["-b"], min: 0.0, max: 16.0 })
+    d.push(rip.enc.Param { id: "--b-bias", kind: .Num, key: "--b-bias", path: "Slice Decision", text: "B-Bias", switch: "--b-bias", help_switch: "--b-bias" })
+    d.push(rip.enc.Param { id: "RcLookahead", kind: .Num, key: "--rc-lookahead", path: "Slice Decision", text: "Lookahead", switch: "--rc-lookahead", help_switch: "--rc-lookahead" })
+    d.push(rip.enc.Param { id: "Ref", kind: .Num, key: "--ref", path: "Slice Decision", text: "Ref Frames", switch: "--ref", help_switch: "--ref", switches: ["-r"] })
+    d.push(rip.enc.Param { id: "Scenecut", kind: .Num, key: "--scenecut", path: "Slice Decision", text: "Scenecut", switch: "--scenecut", help_switch: "--scenecut" })
+    d.push(rip.enc.Param { id: "--keyint", kind: .Num, key: "--keyint", path: "Slice Decision", text: "Max GOP Size", switch: "--keyint", help_switch: "--keyint", switches: ["-I"], init: 250.0, def: 250.0 })
+    d.push(rip.enc.Param { id: "--min-keyint", kind: .Num, key: "--min-keyint", path: "Slice Decision", text: "Min GOP Size", switch: "--min-keyint", help_switch: "--min-keyint", switches: ["-i"] })
+    d.push(rip.enc.Param { id: "--slices", kind: .Num, key: "--slices", path: "Slice Decision", text: "Slices", switch: "--slices", help_switch: "--slices" })
+    d.push(rip.enc.Param { id: "--slices-max", kind: .Num, key: "--slices-max", path: "Slice Decision", text: "Slices Max", switch: "--slices-max", help_switch: "--slices-max" })
+    d.push(rip.enc.Param { id: "--slice-max-size", kind: .Num, key: "--slice-max-size", path: "Slice Decision", text: "Slice Max Size", switch: "--slice-max-size", help_switch: "--slice-max-size" })
+    d.push(rip.enc.Param { id: "--slice-max-mbs", kind: .Num, key: "--slice-max-mbs", path: "Slice Decision", text: "Slice Max MBS", switch: "--slice-max-mbs", help_switch: "--slice-max-mbs" })
+    d.push(rip.enc.Param { id: "--slice-min-mbs", kind: .Num, key: "--slice-min-mbs", path: "Slice Decision", text: "Slice Min MBS", switch: "--slice-min-mbs", help_switch: "--slice-min-mbs" })
+    d.push(rip.enc.Param { id: "DctDecimate", key: "DCT Decimate", path: "Slice Decision 2", text: "DCT Decimate", no_switch: "--no-dct-decimate", help_switch: "--no-dct-decimate" })
+}
+
+fn defs_2(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "--intra-refresh", key: "--intra-refresh", path: "Slice Decision 2", text: "Periodic Intra Refresh instead of IDR frames", switch: "--intra-refresh", help_switch: "--intra-refresh" })
+    d.push(rip.enc.Param { id: "--open-gop", key: "--open-gop", path: "Slice Decision 2", text: "Open GOP", switch: "--open-gop", help_switch: "--open-gop" })
+    d.push(rip.enc.Param { id: "--log-file", kind: .Str, key: "--log-file", path: "Statistic", text: "Log File", switch: "--log-file", help_switch: "--log-file", browse: true })
+    d.push(rip.enc.Param { id: "--log-file-level", kind: .Opt, key: "--log-file-level", path: "Statistic", text: "Log File Level", switch: "--log-file-level", help_switch: "--log-file-level", options: ["None", "Error", "Warning", "Info", "Debug"], values: ["-1", "0", "1", "2", "3"], init: 3.0, def: 3.0 })
+    d.push(rip.enc.Param { id: "--log-level", kind: .Opt, key: "--log-level", path: "Statistic", text: "Log Level", switch: "--log-level", help_switch: "--log-level", options: ["None", "Error", "Warning", "Info", "Debug"], values: ["-1", "0", "1", "2", "3"], init: 3.0, def: 3.0 })
+    d.push(rip.enc.Param { id: "--ssim", key: "--ssim", path: "Statistic", text: "SSIM", switch: "--ssim", help_switch: "--ssim" })
+    d.push(rip.enc.Param { id: "--psnr", key: "--psnr", path: "Statistic", text: "PSNR", switch: "--psnr", help_switch: "--psnr" })
+    d.push(rip.enc.Param { id: "--sar", kind: .Str, key: "--sar", path: "VUI", text: "Sample AR", switch: "--sar", help_switch: "--sar", init_text: "auto", def_text: "auto", args: .Some({ (p: rip.enc.Params) -> str => p.ctx.sar.clone() }) })
+    d.push(rip.enc.Param { id: "--crop-rect", kind: .Str, key: "--crop-rect", path: "VUI", text: "Crop Rectangle", switch: "--crop-rect", help_switch: "--crop-rect" })
+    d.push(rip.enc.Param { id: "--videoformat", kind: .Opt, key: "--videoformat", path: "VUI", text: "Videoformat", switch: "--videoformat", help_switch: "--videoformat", options: ["Undefined", "Component", "PAL", "NTSC", "SECAM", "MAC"] })
+    d.push(rip.enc.Param { id: "--colorprim", kind: .Opt, key: "--colorprim", path: "VUI", text: "Colorprim", switch: "--colorprim", help_switch: "--colorprim", options: ["Undefined", "BT 2020", "BT 470 BG", "BT 470 M", "BT 709", "Film", "SMPTE 170 M", "SMPTE 240 M", "SMPTE 428", "SMPTE 431", "SMPTE 432"] })
+    d.push(rip.enc.Param { id: "--colormatrix", kind: .Opt, key: "--colormatrix", path: "VUI", text: "Colormatrix", switch: "--colormatrix", help_switch: "--colormatrix", options: ["Undefined", "BT 2020 C", "BT 2020 NC", "BT 470 BG", "BT 709", "FCC", "GBR", "SMPTE 170 M", "SMPTE 2085", "SMPTE 240 M", "YCgCo", "Chroma Derived C", "ICtCp"] })
+    d.push(rip.enc.Param { id: "--transfer", kind: .Opt, key: "--transfer", path: "VUI", text: "Transfer", switch: "--transfer", help_switch: "--transfer", options: ["Undefined", "BT 1361 E", "BT 2020-10", "BT 2020-12", "BT 470 BG", "BT 470 M", "BT 709", "IEC 61966-2-1", "IEC 61966-2-4", "Linear", "Log 100", "Log 316", "SMPTE 170 M", "SMPTE 2084", "SMPTE 240 M", "SMPTE 428"] })
+    d.push(rip.enc.Param { id: "--alternative-transfer", kind: .Opt, key: "--alternative-transfer", path: "VUI", text: "Alternative Transfer", switch: "--alternative-transfer", help_switch: "--alternative-transfer", options: ["Undefined", "BT 1361 E", "BT 2020-10", "BT 2020-12", "BT 470 BG", "BT 470 M", "BT 709", "IEC 61966-2-1", "IEC 61966-2-4", "Linear", "Log 100", "Log 316", "SMPTE 170 M", "SMPTE 2084", "SMPTE 240 M", "SMPTE 428"] })
+    d.push(rip.enc.Param { id: "--overscan", kind: .Opt, key: "--overscan", path: "VUI", text: "Overscan", switch: "--overscan", help_switch: "--overscan", options: ["Undefined", "Show", "Crop"] })
+    d.push(rip.enc.Param { id: "--range", kind: .Opt, key: "--range", path: "VUI", text: "Range", switch: "--range", help_switch: "--range", options: ["Auto", "TV", "PC"] })
+    d.push(rip.enc.Param { id: "--nal-hrd", kind: .Opt, key: "--nal-hrd", path: "VUI", text: "Signal HRD Info", switch: "--nal-hrd", help_switch: "--nal-hrd", options: ["None", "VBR", "CBR"] })
+    d.push(rip.enc.Param { id: "--chromaloc", kind: .Num, key: "--chromaloc", path: "VUI", text: "Chromaloc", switch: "--chromaloc", help_switch: "--chromaloc", min: 0.0, max: 5.0 })
+    d.push(rip.enc.Param { id: "--filler", key: "--filler", path: "VUI", text: "Force hard-CBR and generate filler", switch: "--filler", help_switch: "--filler" })
+    d.push(rip.enc.Param { id: "--pic-struct", key: "--pic-struct", path: "VUI", text: "Force pic_struct in Picture Timing SEI", switch: "--pic-struct", help_switch: "--pic-struct" })
+    d.push(rip.enc.Param { id: "--opencl-clbin", kind: .Str, key: "--opencl-clbin", path: "Input/Output", text: "OpenCl clbin", switch: "--opencl-clbin", help_switch: "--opencl-clbin", browse: true })
+    d.push(rip.enc.Param { id: "--dump-yuv", kind: .Str, key: "--dump-yuv", path: "Input/Output", text: "Dump YUV", switch: "--dump-yuv", help_switch: "--dump-yuv", browse: true })
+    d.push(rip.enc.Param { id: "--tcfile-in", kind: .Str, key: "--tcfile-in", path: "Input/Output", text: "TC File In", switch: "--tcfile-in", help_switch: "--tcfile-in", browse: true })
+    d.push(rip.enc.Param { id: "--tcfile-out", kind: .Str, key: "--tcfile-out", path: "Input/Output", text: "TC File Out", switch: "--tcfile-out", help_switch: "--tcfile-out", browse: true })
+    d.push(rip.enc.Param { id: "--index", kind: .Str, key: "--index", path: "Input/Output", text: "Index File", switch: "--index", help_switch: "--index", browse: true })
+    d.push(rip.enc.Param { id: "--timebase", kind: .Str, key: "--timebase", path: "Input/Output", text: "Timebase", switch: "--timebase", help_switch: "--timebase" })
+    d.push(rip.enc.Param { id: "--input-fmt", kind: .Str, key: "--input-fmt", path: "Input/Output", text: "Input File Format", switch: "--input-fmt", help_switch: "--input-fmt" })
+    d.push(rip.enc.Param { id: "PipingToolAVS", kind: .Opt, key: "PipingToolAVS", path: "Input/Output", text: "Pipe", options: ["Automatic", "None", "avs2pipemod y4m", "avs2pipemod raw", "ffmpeg y4m", "ffmpeg raw"], visible: .Some({ (p: rip.enc.Params) -> bool => !p.ctx.vapoursynth }) })
+    d.push(rip.enc.Param { id: "PipingToolVS", kind: .Opt, key: "PipingToolVS", path: "Input/Output", text: "Pipe", options: ["Automatic", "vspipe y4m", "vspipe raw", "ffmpeg y4m", "ffmpeg raw"], visible: .Some({ (p: rip.enc.Params) -> bool => p.ctx.vapoursynth }) })
+    d.push(rip.enc.Param { id: "Demuxer", kind: .Opt, key: "Demuxer--demuxer", path: "Input/Output", text: "Demuxer", help_switch: "--demuxer", options: ["Automatic", "RAW", "Y4M", "AVS", "LAVF", "FFMS"] })
+    d.push(rip.enc.Param { id: "--input-depth", kind: .Opt, key: "--input-depth", path: "Input/Output", text: "Input Depth", switch: "--input-depth", help_switch: "--input-depth", options: ["Automatic", "8", "10", "12", "14", "16"] })
+    d.push(rip.enc.Param { id: "--input-csp", kind: .Opt, key: "--input-csp", path: "Input/Output", text: "Input Csp", switch: "--input-csp", help_switch: "--input-csp", options: ["Automatic", "I420", "YV12", "NV12", "NV21", "I422", "YV16", "NV16", "YUYV", "UYVY", "I444", "YV24", "BGR", "BGRA", "RGB"] })
+    d.push(rip.enc.Param { id: "--input-range", kind: .Opt, key: "--input-range", path: "Input/Output", text: "Input Range", switch: "--input-range", help_switch: "--input-range", options: ["Automatic", "TV", "PC"] })
+    d.push(rip.enc.Param { id: "--output-csp", kind: .Opt, key: "--output-csp", path: "Input/Output", text: "Output Csp", switch: "--output-csp", help_switch: "--output-csp", options: ["Automatic", "I420", "I422", "I444", "RGB"] })
+    d.push(rip.enc.Param { id: "Muxer", kind: .Opt, key: "--muxer", path: "Input/Output", text: "Output Format", switch: "--muxer", help_switch: "--muxer", options: ["Automatic", "RAW", "MKV", "FLV", "MP4"] })
+    d.push(rip.enc.Param { id: "--fps", kind: .Opt, key: "--fps", path: "Input/Output", text: "Frame Rate", switch: "--fps", help_switch: "--fps", options: ["Automatic", "24000/1001", "24", "25", "30000/1001", "30", "50", "60000/1001", "60"] })
+    d.push(rip.enc.Param { id: "--pulldown", kind: .Opt, key: "--pulldown", path: "Input/Output 2", text: "Pulldown", switch: "--pulldown", help_switch: "--pulldown", options: ["None", "22", "32", "64", "Double", "Triple", "Euro"] })
+    d.push(rip.enc.Param { id: "--avcintra-class", kind: .Opt, key: "--avcintra-class", path: "Input/Output 2", text: "AVC Intra Class", switch: "--avcintra-class", help_switch: "--avcintra-class", options: ["None", "50", "100", "200"] })
+    d.push(rip.enc.Param { id: "--avcintra-flavor", kind: .Opt, key: "--avcintra-flavor", path: "Input/Output 2", text: "AVC Intra Flavor", switch: "--avcintra-flavor", help_switch: "--avcintra-flavor", options: ["Panasonic", "Sony"] })
+    d.push(rip.enc.Param { id: "--threads", kind: .Num, key: "--threads", path: "Input/Output 2", text: "Threads", switch: "--threads", help_switch: "--threads" })
+}
+
+fn defs_3(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "--lookahead-threads", kind: .Num, key: "--lookahead-threads", path: "Input/Output 2", text: "Lookahead Threads", switch: "--lookahead-threads", help_switch: "--lookahead-threads" })
+    d.push(rip.enc.Param { id: "Seek", kind: .Num, key: "Seek--seek", path: "Input/Output 2", text: "Seek", help_switch: "--seek" })
+    d.push(rip.enc.Param { id: "Frames", kind: .Num, key: "Frames--frames", path: "Input/Output 2", text: "Frames", help_switch: "--frames", switches: ["-f"] })
+    d.push(rip.enc.Param { id: "--sync-lookahead", kind: .Num, key: "--sync-lookahead", path: "Input/Output 2", text: "Sync Lookahead", switch: "--sync-lookahead", help_switch: "--sync-lookahead" })
+    d.push(rip.enc.Param { id: "--asm", kind: .Num, key: "--asm", path: "Input/Output 2", text: "ASM", switch: "--asm", help_switch: "--asm" })
+    d.push(rip.enc.Param { id: "--opencl-device", kind: .Num, key: "--opencl-device", path: "Input/Output 2", text: "OpenCl Device", switch: "--opencl-device", help_switch: "--opencl-device" })
+    d.push(rip.enc.Param { id: "--sps-id", kind: .Num, key: "--sps-id", path: "Input/Output 2", text: "SPS/PPS ID", switch: "--sps-id", help_switch: "--sps-id" })
+    d.push(rip.enc.Param { id: "--fake-interlaced", key: "--fake-interlaced", path: "Input/Output 3", text: "Fake Interlaced", switch: "--fake-interlaced", help_switch: "--fake-interlaced" })
+    d.push(rip.enc.Param { id: "--stitchable", key: "--stitchable", path: "Input/Output 3", text: "Stitchable", switch: "--stitchable", help_switch: "--stitchable" })
+    d.push(rip.enc.Param { id: "--sliced-threads", key: "--sliced-threads", path: "Input/Output 3", text: "Low-latency but lower-efficiency threading", switch: "--sliced-threads", help_switch: "--sliced-threads" })
+    d.push(rip.enc.Param { id: "--thread-input", key: "--thread-input", path: "Input/Output 3", text: "Run Avisynth in its own thread", switch: "--thread-input", help_switch: "--thread-input" })
+    d.push(rip.enc.Param { id: "--non-deterministic", key: "--non-deterministic", path: "Input/Output 3", text: "Non Deterministic", switch: "--non-deterministic", help_switch: "--non-deterministic" })
+    d.push(rip.enc.Param { id: "--cpu-independent", key: "--cpu-independent", path: "Input/Output 3", text: "Ensure reproducibility across different CPUs", switch: "--cpu-independent", help_switch: "--cpu-independent" })
+    d.push(rip.enc.Param { id: "--no-asm", key: "--no-asm", path: "Input/Output 3", text: "Disable all CPU optimizations", switch: "--no-asm", help_switch: "--no-asm" })
+    d.push(rip.enc.Param { id: "--opencl", key: "--opencl", path: "Input/Output 3", text: "Enable use of OpenCL", switch: "--opencl", help_switch: "--opencl" })
+    d.push(rip.enc.Param { id: "ForceCFR", key: "--force-cfr", path: "Input/Output 3", text: "Force constant framerate timestamp generation", switch: "--force-cfr", help_switch: "--force-cfr" })
+    d.push(rip.enc.Param { id: "--bluray-compat", key: "--bluray-compat", path: "Input/Output 3", text: "Enable compatibility hacks for Blu-ray support", switch: "--bluray-compat", help_switch: "--bluray-compat" })
+    d.push(rip.enc.Param { id: "--aud", key: "--aud", path: "Input/Output 3", text: "Use access unit delimiters", switch: "--aud", help_switch: "--aud" })
+    d.push(rip.enc.Param { id: "--quiet", key: "--quiet", path: "Input/Output 3", text: "Quiet Mode", switch: "--quiet", help_switch: "--quiet" })
+    d.push(rip.enc.Param { id: "--verbose", key: "--verbose", path: "Input/Output 3", text: "Print stats for each frame", switch: "--verbose", help_switch: "--verbose", switches: ["-v"] })
+    d.push(rip.enc.Param { id: "--dts-compress", key: "--dts-compress", path: "Input/Output 3", text: "Eliminate initial delay with container DTS hack", switch: "--dts-compress", help_switch: "--dts-compress" })
+    d.push(rip.enc.Param { id: "--progress-header", key: "--progress-header", path: "Input/Output 3", text: "Show progress header", switch: "--progress-header", no_switch: "--no-progress-header", help_switch: "--progress-header", init: 1.0, def: 1.0, visible: .Some({ (p: rip.enc.Params) -> bool => (p.ctx.variant != "Patman") }) })
+    d.push(rip.enc.Param { id: "--video-filter", kind: .Str, key: "--video-filter", path: "Misc", text: "Video Filter", switch: "--video-filter", help_switch: "--video-filter", switches: ["--vf"] })
+    d.push(rip.enc.Param { id: "Interlaced", kind: .Opt, key: "Interlaced", path: "Misc", text: "Interlaced", help_switch: "--tff", switches: ["--tff", "--bff"], options: ["Unset ", "Top Field First", "Bottom Field First"], values: ["", "--tff", "--bff"] })
+    d.push(rip.enc.Param { id: "--frame-packing", kind: .Opt, key: "--frame-packing", path: "Misc", text: "Frame Packing", switch: "--frame-packing", help_switch: "--frame-packing", options: ["Checkerboard", "Column Alternation", "Row Alternation", "Side By Side", "Top Bottom", "Frame Alternation", "Mono", "Tile Format"], int_value: true })
+    d.push(rip.enc.Param { id: "Deblock", key: "--deblock", path: "Misc", text: "Deblocking", switch: "--deblock", no_switch: "--no-deblock", help_switch: "--deblock", switches: ["-f"], args: .Some({ (p: rip.enc.Params) -> str => args_deblock(p) }), import: .Some(import_deblock) })
+    d.push(rip.enc.Param { id: "DeblockA", kind: .Num, key: "      Strength", path: "Misc", text: "Strength", min: -6.0, max: 6.0 })
+    d.push(rip.enc.Param { id: "DeblockB", kind: .Num, key: "      Threshold", path: "Misc", text: "Threshold", min: -6.0, max: 6.0 })
+    d.push(rip.enc.Param { id: "SlowFirstpass", key: "--slow-firstpass", path: "Misc", text: "Slow Firstpass", switch: "--slow-firstpass", help_switch: "--slow-firstpass" })
+    d.push(rip.enc.Param { id: "--constrained-intra", key: "--constrained-intra", path: "Misc", text: "Constrained Intra Prediction", switch: "--constrained-intra", help_switch: "--constrained-intra" })
+    d.push(rip.enc.Param { id: "Cabac", key: "Cabac", path: "Misc", text: "Cabac", no_switch: "--no-cabac", help_switch: "--no-cabac" })
+    d.push(rip.enc.Param { id: "Custom", kind: .Str, key: "Custom", path: "Custom", text: "Custom", always_on: true, quotes: .Never })
+    d.push(rip.enc.Param { id: "CustomFirstPass", kind: .Str, key: "Custom\nFirst Pass", path: "Custom", text: "Custom First Pass", quotes: .Never })
+    d.push(rip.enc.Param { id: "CustomSecondPass", kind: .Str, key: "Custom\nSecond Pass", path: "Custom", text: "Custom Second Pass", quotes: .Never })
+    d.push(rip.enc.Param { id: "OverrideTargetFileName", key: "Override Target File Name", path: "Other", text: "Override Target File Name" })
+    d.push(rip.enc.Param { id: "TargetFileName", kind: .Str, key: "Target File Name", path: "Other", text: "Target File Name", init_text: "%source_name%_new", def_text: "%source_name%_new", quotes: .Never })
+    d.push(rip.enc.Param { id: "TargetFileNamePreview", kind: .Str, key: "Preview", path: "Other", text: "Preview", quotes: .Never })
+    d.push(rip.enc.Param { id: "line", kind: .Line, path: "Other" })
+    d.push(rip.enc.Param { id: "Chunks", kind: .Num, key: "Chunks", path: "Other", text: "Chunks", init: 1.0, def: 1.0, min: 1.0, max: 128.0 })
+    d.push(rip.enc.Param { id: "CompCheck", kind: .Num, key: "CompCheckQuant", path: "Other", text: "Comp. Check", help: "CRF value used as 100%", init: 18.0, min: 1.0, max: 50.0 })
+}
+
+fn defs_4(mut d: Vec<rip.enc.Param>) {
+    d.push(rip.enc.Param { id: "CompCheckAimedQuality", kind: .Num, key: "CompCheckAimedQuality", path: "Other", text: "Aimed Quality", help: "Percent value to adjusts the target file size or image size after the compressibility check accordingly.", init: 50.0, min: 1.0, max: 100.0 })
+}
+
+fn import_deblock(mut p: rip.enc.Params, param: str, arg: str) {
+    p.set_on("Deblock", !param.starts_with("--no-"))
+    let a = arg.replace("\"", "").split(":")
+    if a.len() < 2 { return }
+    p.set_num("DeblockA", rip.enc.to_int(a[0]).to_f64())
+    p.set_num("DeblockB", rip.enc.to_int(a[1]).to_f64())
+}
+
+fn args_deblock(p: rip.enc.Params) -> str {
+    if p.on("Deblock") {
+        if (((p.num("DeblockA") == p.d_num("DeblockA")) && (p.num("DeblockB") == p.d_num("DeblockB"))) && p.d_on("Deblock")) {
+            return ""
+        } else {
+            return "--deblock ${rip.enc.fmt(p.num("DeblockA"))}:${rip.enc.fmt(p.num("DeblockB"))}"
+        }
+    } else if p.d_on("Deblock") {
+        return "--no-deblock"
+    }
+    ""
+}
+
+fn args_psy(p: rip.enc.Params) -> str {
+    if p.on("Psy") {
+        if (((p.num("PsyRD") != p.d_num("PsyRD")) || (p.num("PsyTrellis") != p.d_num("PsyTrellis"))) || !p.d_on("Psy")) {
+            return "--psy-rd ${rip.enc.fmt(p.num("PsyRD"))}:${rip.enc.fmt(p.num("PsyTrellis"))}"
+        }
+    } else {
+        if p.d_on("Psy") {
+            return "--no-psy"
+        }
+    }
+    ""
+}
+
+fn get_partitions_arg(p: rip.enc.Params) -> str {
+    if (((((p.on("I4x4") == p.d_on("I4x4")) && (p.on("I8x8") == p.d_on("I8x8"))) && (p.on("P4x4") == p.d_on("P4x4"))) && (p.on("P8x8") == p.d_on("P8x8"))) && (p.on("B8x8") == p.d_on("B8x8"))) {
+        return ""
+    }
+    if ((((p.on("I4x4") && p.on("I8x8")) && p.on("P4x4")) && p.on("P8x8")) && p.on("B8x8")) {
+        return "--partitions all"
+    } else if ((((!p.on("I4x4") && !p.on("I8x8")) && !p.on("P4x4")) && !p.on("P8x8")) && !p.on("B8x8")) {
+        return "--partitions none"
+    }
+    let partitions: str = ""
+    if p.on("I4x4") {
+        partitions.push("i4x4,")
+    }
+    if p.on("I8x8") {
+        partitions.push("i8x8,")
+    }
+    if p.on("P4x4") {
+        partitions.push("p4x4,")
+    }
+    if p.on("P8x8") {
+        partitions.push("p8x8,")
+    }
+    if p.on("B8x8") {
+        partitions.push("b8x8")
+    }
+    if (partitions != "") {
+        return "--partitions ${rip.enc.trim_comma_end(partitions)}"
+    }
+    ""
+}
+
+fn import_partitions(mut p: rip.enc.Params, param: str, arg: str) {
+    let l = arg.split(",")
+    for (name, id) in [("i4x4", "I4x4"), ("i8x8", "I8x8"), ("p4x4", "P4x4"), ("p8x8", "P8x8"), ("b8x8", "B8x8")] { p.set_on(id, arg == "all" || l.contains(name)) }
+}
+
+fn import_psy(mut p: rip.enc.Params, param: str, arg: str) {
+    p.set_on("Psy", param != "--no-psy")
+    let v = arg.split(":")
+    if param == "--no-psy" || arg.is_empty() { return }
+    let _ = rip.enc.set_spelled(mut p, "PsyRD", v[0].clone())
+    if v.len() > 1 { let _ = rip.enc.set_spelled(mut p, "PsyTrellis", v[1].clone()) }
+}

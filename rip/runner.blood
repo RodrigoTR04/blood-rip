@@ -1,0 +1,187 @@
+/// Runs external programs, reports their progress and lets the user stop them.
+namespace rip.runner
+
+/// Where the worker keeps its state, and how it runs things.
+pub struct Ctx {
+    pub dir: str
+    pub log: str
+    pub job: str = ""
+    pub bash: str = "bash"
+    pub nice: u64 = 0
+    /// Print progress to the terminal too.
+    pub echo: bool = false
+    /// Set for steps that may edit a project: `BLOOD_RIP_PROJECT` and `BLOOD_RIP`.
+    pub project: str = ""
+    pub me: str = ""
+}
+
+pub struct Step {
+    pub title: str
+    pub command: str
+    /// Steps that run at the same time use different slots.
+    pub slot: u64 = 0
+    /// Length of the work, to turn frame numbers and times into percentages.
+    pub frames: u64 = 0
+    pub seconds: f64 = 0.0
+    /// Exit codes above 0 that still mean success; mkvmerge uses 1 for warnings.
+    pub ok_until: u64 = 0
+    /// The last program may stop reading early, so only its own exit code counts.
+    pub stops_early: bool = false
+}
+
+/// What a running step looks like to the window.
+@derive(std.Json, Eq, Show)
+pub struct Status {
+    pub job: str = ""
+    pub title: str = ""
+    pub line: str = ""
+    pub percent: f64 = 0.0
+    pub started: i64 = 0
+    pub now: i64 = 0
+    pub pid: u64 = 0
+    pub tail: Vec<str> = []
+}
+
+@derive(Show, Eq) pub enum StepError {
+    Aborted
+    Skipped
+    Failed { title: str, why: str }
+}
+
+fn number_before(s: str, end: u64) -> Option<f64> {
+    let i = end
+    while i > 0 && ((s.byte(i - 1) >= '0' && s.byte(i - 1) <= '9') || s.byte(i - 1) == '.') { i -= 1 }
+    if i == end { return .None }
+    let v: Option<f64> = try std.num.parse_f64(s[i..end].clone())
+    v
+}
+fn number_after(s: str, label: str) -> Option<f64> {
+    let at: Option<u64> = try s.find(label)
+    let .Some(a) = at else { return .None }
+    let i = a + label.len()
+    while i < s.len() && s.byte(i) == ' ' { i += 1 }
+    let j = i
+    while j < s.len() && s.byte(j) >= '0' && s.byte(j) <= '9' { j += 1 }
+    if j == i { return .None }
+    let v: Option<f64> = try std.num.parse_f64(s[i..j].clone())
+    v
+}
+fn clock_after(s: str, label: str) -> Option<f64> {
+    let at: Option<u64> = try s.find(label)
+    let .Some(a) = at else { return .None }
+    let rest = s[a + label.len()..s.len()].trim().split(" ")[0].clone()
+    let parts = rest.split(":")
+    if parts.len() != 3 { return .None }
+    .Some((std.num.parse_f64(parts[0]) ?? 0.0) * 3600.0 + (std.num.parse_f64(parts[1]) ?? 0.0) * 60.0 + (std.num.parse_f64(parts[2]) ?? 0.0))
+}
+
+/// How far a program is, read from the line it printed.
+pub fn percent_of(line: str, frames: u64, seconds: f64) -> Option<f64> {
+    let p: Option<u64> = try line.find("%")
+    if p is .Some(i) { if number_before(line, i) is .Some(v) { if v <= 100.0 { return .Some(v) } } }
+    let n: Option<f64> = .None
+    if frames > 0 {
+        for label in ["frame=", "Encoding frame ", "encoded ", "Pass 1/1 frame ", "Pass 2/2 frame ", "Frame: "] { if n.is_none() { n = number_after(line, label) } }
+        // x264 and x265 without a total print `123 frames: 45.6 fps`.
+        let at: Option<u64> = try line.find(" frames: ")
+        if n.is_none() { if at is .Some(i) { n = number_before(line, i) } }
+        if n is .Some(v) { return .Some(std.num.min(v / frames.to_f64() * 100.0, 100.0)) }
+    }
+    if seconds > 0.0 { if clock_after(line, "time=") is .Some(t) { return .Some(std.num.min(t / seconds * 100.0, 100.0)) } }
+    .None
+}
+
+/// The time now, in milliseconds.
+pub fn now_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1000000).to_i64() }
+
+pub fn append(path: str, text: str) needs { std.sys.Fs } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Append) catch { std.sys.IoError { .. } => return }
+    defer std.sys.Fs.close_quiet(move fd)
+    let _: Option<()> = try std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())
+}
+
+pub fn log_header(c: Ctx, title: str) needs { std.sys.Fs } { append(c.log, "\n------------------------- $title -------------------------\n\n") }
+
+fn slot_file(c: Ctx, slot: u64) -> str { "${c.dir}/status/$slot.json" }
+
+pub fn clear_status(c: Ctx) needs { std.sys.Fs } {
+    for f in rip.files.list("${c.dir}/status") { let _: Option<()> = try std.sys.Fs.remove("${c.dir}/status/$f") }
+}
+
+/// What the user asked the worker to do: `abort`, `skip`, `finish` or nothing.
+pub fn wanted(dir: str) -> str needs { std.sys.Fs } { (rip.store.read_text("$dir/control") ?? "").trim() }
+pub fn ask(dir: str, what: str) needs { std.sys.Fs } { let _: Option<()> = try rip.store.save_text("$dir/control", what) }
+
+/// Runs one command to the end and returns what it printed.
+pub fn run(c: Ctx, step: Step) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { StepError } {
+    let cmd = std.sys.command("nice")
+    // `pipefail` makes a failing decoder fail the step; otherwise a cut-off encode would look finished.
+    cmd.args = ["-n", "${c.nice}", c.bash.clone(), "-c", "${if c.project.is_empty() { "" } else { "export BLOOD_RIP_PROJECT=${rip.enc.esc(c.project)} BLOOD_RIP=${rip.enc.esc(c.me)}\n" }}${if step.stops_early { "" } else { "set -o pipefail\n" }}${step.command}"]
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    let started = now_ms()
+    let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => fail StepError.Failed { title: step.title.clone(), why: "Could not start ${c.bash}." } }
+    let st = Status { job: c.job.clone(), title: step.title.clone(), started, pid: child.pid().to_u64() }
+    let log = ""
+    let buf = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let shown: i64 = 0
+    let dirty = true
+    let stop = ""
+    while true {
+        buf.clear()
+        let got: Option<u64> = try child.read_stdout_within(mut buf, 200000000)
+        let eof = false
+        // A timeout only means the program printed nothing for a moment.
+        match got { .Some(0) => eof = true, _ => {} }
+        for i in 0..buf.len() {
+            let b = buf.view_of()[i]
+            if b != '\n' && b != '\r' && b != 8 { line.push_byte(b); continue }
+            if line.is_empty() { continue }
+            take_line(mut st, mut log, std.text.from_utf8_lossy(line.view_of()), b == '\n', step)
+            dirty = true
+            line.clear()
+        }
+        let now = now_ms()
+        if now - shown >= 300 || eof {
+            shown = now
+            st.now = now
+            if dirty || eof { let _: Option<()> = try rip.store.save_text(slot_file(c, step.slot), std.json.encode(st)) }
+            dirty = false
+            stop = wanted(c.dir)
+            if stop == "abort" || stop == "skip" { break }
+        }
+        if eof { break }
+    }
+    if stop == "abort" || stop == "skip" {
+        std.sys.IoChild.abort(move child)
+        append(c.log, "\n------------------------- ${step.title} -------------------------\n\n${step.command}\n\n$log\nStopped by the user.\n")
+        if stop == "abort" { fail .Aborted }
+        fail .Skipped
+    }
+    if !line.is_empty() { take_line(mut st, mut log, std.text.from_utf8_lossy(line.view_of()), true, step) }
+    let exit = std.sys.IoChild.wait(move child) catch { std.sys.IoError { .. } => std.sys.Exit.Unknown }
+    append(c.log, "\n------------------------- ${step.title} -------------------------\n\n${step.command}\n\n$log\nDuration: ${rip.calc.clock((now_ms() - started).to_f64() / 1000.0)}\n")
+    let ok = match exit { .Code(n) => n.to_u64() <= step.ok_until, _ => false }
+    if !ok {
+        let how = match exit { .Code(127) => "A program is missing.", .Code(n) => "It ended with exit code $n.", .Signal(n) => "It was stopped by signal $n.", .Unknown => "It could not be watched." }
+        fail StepError.Failed { title: step.title.clone(), why: "$how\n\n${last_lines(log, 12)}" }
+    }
+    log
+}
+
+/// Progress lines update the status; everything else goes to the log.
+fn take_line(mut st: Status, mut log: str, text: str, ended: bool, step: Step) {
+    let p = percent_of(text, step.frames, step.seconds)
+    if p is .Some(v) { st.percent = v }
+    if p.is_some() || !ended { st.line = text.trim(); return }
+    log.push("$text\n")
+    st.tail.push(text.clone())
+    while st.tail.len() > 200 { let _ = st.tail.try_remove(0) }
+}
+
+pub fn last_lines(s: str, n: u64) -> str {
+    let l: Vec<str> = []
+    for x in s.lines() { if !x.trim().is_empty() { l.push(x.clone()) } }
+    let from = if l.len() > n { l.len() - n } else { 0 }
+    std.text.join(l.slice(from, l.len()), "\n")
+}

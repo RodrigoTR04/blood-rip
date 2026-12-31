@@ -1,0 +1,216 @@
+/// Slow work the window hands to a child process, so that it never blocks.
+namespace rip.cli
+
+/// What a task gets and gives back.
+@derive(std.Json, Eq, Show)
+pub struct Task {
+    pub project: rip.Project
+    pub files: Vec<str> = []
+    pub frame: u64 = 0
+    /// Show the picture after all filters instead of the source.
+    pub filtered: bool = false
+    pub w: u64 = 0
+    pub h: u64 = 0
+    /// Shows only the middle, this many times larger.
+    pub zoom: u64 = 1
+    pub error: str = ""
+    pub notes: Vec<str> = []
+    /// What the task is about when it isn't the project: a playlist name, a script, an animation type.
+    pub what: str = ""
+    pub playlists: Vec<rip.bluray.Playlist> = []
+    pub text: str = ""
+}
+
+/// Runs one kind of work on the task in `from` and writes the result to `to`.
+fn task(kind: str, from: str, to: str, s: rip.store.Settings, dir: str) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let t = std.json.decode<Task>(rip.store.read_text(from) ?? "") catch { std.json.Bad { .. } => return 2 }
+    match kind {
+        "load" => match try rip.source.load(t.files[0], s) { .Ok((p, n)) => { t.project = p.clone(); t.notes = n.clone() }, .Err(e) => t.error = match e { .Missing { path } => "$path is missing.", .Damaged { path } => "$path is not a project, or is damaged." } }
+        "scan" => match try rip.bluray.scan(t.files[0], "$dir/tasks/disc", s.tools) { .Ok(l) => { t.playlists = rip.bluray.useful(l, t.project.opts.min_playlist.to_f64()); if t.playlists.is_empty() { t.playlists = rip.bluray.useful(l, 0.0) } }, .Err(e) => t.error = match e { .Read { why } => why.clone() } }
+        "disc" => match try open_disc(ctx(dir, s), t, s) { .Ok((p, n)) => { t.project = p.clone(); t.notes = n.clone() }, .Err(e) => t.error = e.why.clone() }
+        "merge" => match try rip.source.merge(ctx(dir, s), t.files, s) {
+            .Ok(f) => match try rip.source.open_full(ctx(dir, s), t.project, [f.clone()], s) { .Ok((p, n)) => { t.project = p.clone(); t.notes = n.clone() }, .Err(e) => t.error = open_error(e) }
+            .Err(e) => t.error = step_error(e)
+        }
+        "batch" => for f in t.files {
+            match try rip.source.open_full(ctx(dir, s), t.project, [f.clone()], s) {
+                .Ok((p, _)) => match queue(dir, p, s) { .None => {}, .Some(why) => t.notes.push("${rip.files.name(f)}: $why") }
+                .Err(e) => t.notes.push("${rip.files.name(f)}: ${open_error(e)}")
+            }
+        }
+        "hdr" => { t.project.dv_file = ""; t.project.hdr10plus_file = ""; for n in rip.hdr.extract(ctx(dir, s), mut t.project, s.tools) { t.notes.push(n.clone()) }; let e = rip.source.params(t.project); rip.hdr.attach(t.project, mut e); rip.source.store_params(mut t.project, e); if t.notes.is_empty() && t.project.dv_file.is_empty() && t.project.hdr10plus_file.is_empty() { t.error = "The source has no Dolby Vision or HDR10+ metadata." } }
+        "script" => {
+            let file = t.project.temp("_script.brip")
+            let where_ = if t.project.temp_dir.is_empty() { "$dir/tasks/script.brip" } else { file }
+            let ok: Option<()> = try rip.store.save_project(where_, t.project)
+            if ok.is_none() { t.error = "Could not write $where_." }
+            else {
+                let c = ctx(dir, s)
+                c.project = where_.clone()
+                c.me = std.sys.Process.self_path() ?? ""
+                match try rip.runner.run(c, rip.runner.Step { title: "Script ${rip.files.name(t.what)}", command: rip.extras.script_command(t.what, s.tools), slot: 91 }) {
+                    .Ok(log) => { t.text = log.trim(); let q: Option<rip.Project> = try rip.store.load_project(where_); if q is .Some(x) { t.project = x.clone() } }
+                    .Err(e) => t.error = step_error(e)
+                }
+                let _: Option<()> = try std.sys.Fs.remove(where_)
+            }
+        }
+        "animate" | "thumbs" => for f in t.files {
+            let m: Option<rip.media.Media> = try rip.media.probe(s.tools.path("ffprobe"), f)
+            let frames = match m { .Some(x) => match x.video() { .Some(v) => v.frames, .None => 0 }, .None => 0 }
+            if frames == 0 { t.notes.push("${rip.files.name(f)} has no video."); continue }
+            // Short films would end before the animation starts.
+            let a = s.animation
+            let secs = match m { .Some(x) => x.seconds, .None => 0.0 }
+            a.start = std.num.max(std.num.min(a.start, secs - a.length), 0.0)
+            let cmd = if kind == "thumbs" { rip.extras.thumbnails_command(f, frames, s.tools) } else { rip.extras.animation_command(f, t.what == "apng", a, s.tools) }
+            match try rip.runner.run(ctx(dir, s), rip.runner.Step { title: "Pictures of ${rip.files.name(f)}", command: cmd, slot: 71 }) { .Ok(_) => t.notes.push("Saved beside ${rip.files.name(f)}."), .Err(e) => t.notes.push(step_error(e)) }
+        }
+        "demux" => {
+            let m = rip.media.probe(s.tools.path("ffprobe"), t.files[0]) catch { _ => { t.error = "${t.files[0]} can't be read."; rip.media.Media {} } }
+            for st in m.streams {
+                if !t.what.split(" ").contains("${st.index}") { continue }
+                let (cmd, out) = rip.extras.demux_command(t.files[0], st, t.files[1], s.tools)
+                match try rip.runner.run(ctx(dir, s), rip.runner.Step { title: "Demux ${rip.files.name(out)}", command: cmd, slot: 71, seconds: m.seconds }) { .Ok(_) => t.notes.push(rip.files.name(out)), .Err(e) => t.notes.push("${rip.files.name(out)}: ${step_error(e)}") }
+            }
+        }
+        "media" => {
+            let l: Vec<str> = []
+            for f in t.files {
+                let all: Vec<str> = []
+                for n in rip.files.list(f) { if rip.files.is_video(n) || rip.files.is_audio(n) { all.push(rip.files.join(f, n)) } }
+                if all.is_empty() { all.push(f.clone()) }
+                for x in all {
+                    let m: Option<rip.media.Media> = try rip.media.probe(s.tools.path("ffprobe"), x)
+                    if m is .Some(q) { l.push(if all.len() > 1 { rip.extras.media_line(q) } else { details(x, q, s) }) } else { l.push("${rip.files.name(x)} can't be read.") }
+                }
+            }
+            t.text = std.text.join(l, "\n")
+        }
+        "probe" => { let m = rip.media.probe(s.tools.path("ffprobe"), t.files[0]) catch { _ => { t.error = "${rip.files.name(t.files[0])} can't be read."; rip.media.Media {} } }; t.project = rip.Project { source: t.files[0].clone(), media: m, engine: .FFmpeg, temp_dir: "$dir/tasks" }; if t.what == "video" && t.project.media.video().is_none() && t.error.is_empty() { t.error = "${rip.files.name(t.files[0])} has no video." } }
+        "png" => t.error = save_png(t, s)
+        "update" => t.text = rip.extras.check_update(s.update_repo, s.tools)
+        "open" => match try rip.source.open_full(ctx(dir, s), t.project, t.files, s) {
+            .Ok((p, n)) => { t.project = p.clone(); t.notes = n.clone() }
+            .Err(e) => t.error = open_error(e)
+        }
+        "refresh" => rip.source.refresh(mut t.project, s)
+        "crop" => match rip.source.auto_crop(t.project, s.tools) {
+            .Some(c) => { rip.source.apply_crop(mut t.project, c); rip.source.refresh(mut t.project, s) }
+            .None => t.error = "No picture borders were found."
+        }
+        "check" => {
+            let c = rip.runner.Ctx { dir: "$dir/check", log: t.project.temp("_compcheck.log"), job: "Compressibility check", bash: s.tools.path("bash"), nice: s.nice }
+            match try rip.job.comp_check(c, t.project, s) { .Ok(p) => t.project = p.clone(), .Err(e) => t.error = match e { .Failed { why, .. } => why.clone(), _ => "Stopped." } }
+        }
+        "frame" => t.error = frame(t, s, "$to.rgba")
+        _ => return 2
+    }
+    match try rip.store.save_text(to, std.json.encode(t)) { .Ok(_) => 0, .Err(_) => 1 }
+}
+
+fn ctx(dir: str, s: rip.store.Settings) -> rip.runner.Ctx { rip.runner.Ctx { dir: "$dir/helper", log: "$dir/helper.log", job: "Helper", bash: s.tools.path("bash"), nice: s.nice } }
+pub fn open_error(e: rip.source.OpenError) -> str { match e { .NoVideo { path } => "$path has no video.", .Probe { why } => why.clone(), .Folder { path } => "Could not create the folder $path." } }
+fn step_error(e: rip.runner.StepError) -> str { match e { .Failed { why, .. } => why.clone(), _ => "Stopped." } }
+
+/// Everything `mediainfo` knows, or what `ffprobe` found without it.
+fn details(f: str, m: rip.media.Media, s: rip.store.Settings) -> str needs { std.sys.Process } {
+    if s.tools.has("mediainfo") {
+        let c = std.sys.command(s.tools.path("mediainfo"))
+        c.args = [f.clone()]
+        let r: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+        if r is .Some(o) { if o.status == .Code(0) { return o.stdout.trim() } }
+    }
+    std.json.format_pretty(std.json.encode(m)) ?? ""
+}
+
+/// Copies the playlist `t.what` of the disc in `t.files[0]` beside its other temp files and opens it.
+fn open_disc(c: rip.runner.Ctx, t: Task, s: rip.store.Settings) -> (rip.Project, Vec<str>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { DiscFailed } {
+    let disc = t.files[0].clone()
+    while disc.ends_with("/") && disc.len() > 1 { disc = disc[0..disc.len() - 1].clone() }
+    let name = if rip.bluray.is_iso(disc) { rip.files.base(disc) } else { rip.files.name(if rip.files.name(disc) == "BDMV" { rip.files.dir(disc) } else { disc }) }
+    let temp = rip.files.join(if s.temp_root.is_empty() { rip.files.dir(disc) } else { s.temp_root.clone() }, "${name}_temp")
+    std.sys.Fs.make_dir_all(temp) catch { std.sys.IoError { .. } => fail DiscFailed { why: "Could not create $temp. Discs are read-only; set a temp folder in the settings." } }
+    let list = rip.bluray.scan(disc, temp, s.tools) catch { rip.bluray.DiscError.Read { why } => fail DiscFailed { why } }
+    for p in list {
+        if p.name != t.what { continue }
+        let f = rip.bluray.remux(c, disc, p, temp, t.project.opts, s.tools) catch { rip.bluray.DiscError.Read { why } => fail DiscFailed { why } }
+        let (q, n) = rip.source.open_full(c, t.project, [f], s) catch { e => fail DiscFailed { why: open_error(e) } }
+        let r = q.clone()
+        // Results belong beside the disc, not among the temp files.
+        if r.opts.default_target_folder.trim().is_empty() { r.target = rip.source.free_target(rip.files.dir(temp), "$name ${p.name}", rip.files.ext(r.target)) }
+        return (r, n)
+    }
+    fail DiscFailed { why: "The disc has no playlist ${t.what}." }
+}
+@derive(Show, Eq) struct DiscFailed { why: str }
+
+/// Adds a project to the job list, unless something must be fixed first.
+pub fn queue(dir: str, p: rip.Project, s: rip.store.Settings) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let c = ctx(dir, s)
+    let q = rip.job.hooks(c, p, s, "Before Job Adding")
+    for t in tips(q, s) { if t.block { return .Some("${t.title}: ${t.text}") } }
+    let path = job_path(q)
+    let saved: Option<()> = try rip.store.save_project(path, q)
+    let added: Option<()> = try rip.store.add_job(dir, rip.files.base(q.target), path)
+    if saved.is_none() || added.is_none() { return .Some("Could not write the job.") }
+    rip.job.events(c, s, rip.macros.Env { project: q, tools: s.tools.clone(), settings_dir: dir.clone() }, "After Job Added")
+    .None
+}
+
+/// Saves the picture `t.frame` in full size as `t.files[0]`.
+fn save_png(t: Task, s: rip.store.Settings) -> str needs { std.sys.Process, std.sys.Fs } {
+    let q = t.clone()
+    let v = t.project.video()
+    q.w = if t.filtered { t.project.width } else { v.width }
+    q.h = if t.filtered { t.project.height } else { v.height }
+    q.zoom = 1
+    let raw = "${t.files[0]}.rgba"
+    let e = frame(q, s, raw)
+    if e.is_empty() {
+        let c = std.sys.command(s.tools.path("ffmpeg"))
+        c.args = ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "${q.w}x${q.h}", "-i", raw.clone(), t.files[0].clone()]
+        let r: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+        match r { .Some(o) => if o.status != .Code(0) { e = rip.runner.last_lines(o.stderr, 2) }, .None => e = "Could not start ffmpeg." }
+    }
+    let _: Option<()> = try std.sys.Fs.remove(raw)
+    e
+}
+
+/// Writes one picture as raw RGBA, `t.w` by `t.h`. Returns what went wrong, or nothing.
+fn frame(t: Task, s: rip.store.Settings, out: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let p = t.project
+    let fps = p.video().fps()
+    if fps <= 0.0 || t.w == 0 || t.h == 0 { return "There is no picture." }
+    let ff = rip.enc.esc(s.tools.path("ffmpeg"))
+    let near = if t.zoom > 1 { "crop=iw/${t.zoom}:ih/${t.zoom}," } else { "" }
+    let tail = "${near}scale=${t.w}:${t.h}:flags=bilinear,format=rgba"
+    let raw = "-frames:v 1 -f rawvideo ${rip.enc.esc(out)}"
+    let cmd = ""
+    if t.filtered && p.engine != .FFmpeg {
+        let text = rip.source.script_text(p, s)
+        let path = p.temp("_preview.${rip.script.ext(p.engine)}")
+        let ok: Option<()> = try rip.store.save_text(path, text)
+        if ok.is_none() { return "Could not write to ${p.temp_dir}." }
+        cmd = if p.engine == .VapourSynth { "${rip.enc.esc(s.tools.path("vspipe"))} --container y4m --start ${t.frame} --end ${t.frame} ${rip.enc.esc(path)} - | $ff -v error -y -i - -vf $tail $raw" }
+            else { "$ff -v error -y -f avisynth -i ${rip.enc.esc(path)} -vf ${rip.enc.quote("select='eq(n,${t.frame})',$tail")} $raw" }
+    } else {
+        let vf = tail
+        if t.filtered {
+            // The preview counts source frames, so cuts must not renumber them.
+            let whole = p.clone()
+            whole.ranges = []
+            let g = rip.source.script_text(whole, s).trim()
+            if !g.is_empty() { vf = "$g,$tail" }
+        }
+        // Half a frame early, so rounding can't pick the next one.
+        let at = std.num.max((t.frame.to_f64() - 0.5) / fps, 0.0)
+        cmd = "$ff -v error -y -ss ${rip.enc.fixed(at, 6)} -i ${rip.enc.esc(p.source)} -map 0:v:0 -vf ${rip.enc.quote(vf)} $raw"
+    }
+    let c = std.sys.command(s.tools.path("bash"))
+    c.args = ["-c", "set -o pipefail\n$cmd"]
+    c.timeout_ns = 60000000000
+    let r = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return "Could not start ffmpeg." }
+    if r.status != .Code(0) { return if r.stderr.contains("no decoder found for") { rip.source.no_decoder(p.video().codec) } else { rip.runner.last_lines(r.stderr, 4) } }
+    if rip.files.size(out) == t.w * t.h * 4 { "" } else { "There is no picture at frame ${t.frame}." }
+}

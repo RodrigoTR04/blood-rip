@@ -1,0 +1,92 @@
+/// Helpers shared by the encoder tables.
+namespace rip.enc
+
+/// The whole number at the start of `s`, or 0.
+pub fn to_int(s: str) -> i64 { std.num.parse_i64(s.trim()) ?? 0 }
+pub fn is_int(s: str) -> bool {
+    let n: Option<i64> = try std.num.parse_i64(s.trim())
+    n.is_some()
+}
+
+/// `y` at `x` on the line through `(x1, y1)` and `(x2, y2)`.
+pub fn two_point(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 { (y2 - y1) / (x2 - x1) * (x - x1) + y1 }
+
+/// Reads `22` or `20:22:24` into a QP family such as `QPMax8`, `QPMax8I`, `QPMax8P`, `QPMax8B`.
+pub fn import_qp(mut p: Params, arg: str, advanced: str, bases: Vec<str>) {
+    let parts = arg.trim().split(":")
+    if parts.len() == 0 || !is_int(parts[0]) { return }
+    let three = parts.len() >= 3
+    if p.has(advanced) { p.set_on(advanced, three) }
+    for b in bases {
+        if three {
+            for (suffix, i) in [("I", 0u64), ("P", 1u64), ("B", 2u64)] {
+                let id = "$b$suffix"
+                if p.has(id) { p.set_num(id, to_int(parts[i]).to_f64()) }
+            }
+        } else if p.has(b) { p.set_num(b, to_int(parts[0]).to_f64()) }
+    }
+}
+
+/// Sets `id` from the way an encoder spells its value. Returns whether `v` made sense.
+pub fn set_spelled(mut p: Params, id: str, v: str) -> bool {
+    let i = p.at(id)
+    match p.defs[i].kind {
+        .Line => false
+        .Str => { p.set_str(id, v); true }
+        .Bool => {
+            let l = std.text.ascii_lower_str(v)
+            p.set_on(id, l.is_empty() || l == "on" || l == "true" || l == "1")
+            true
+        }
+        .Num => match try std.num.parse_f64(v) { .Ok(n) => { p.set_num(id, n); true }, .Err(_) => false }
+        .Opt => {
+            let l = std.text.ascii_lower_str(v)
+            for k in 0..p.defs[i].options.len() {
+                let spelled = if p.defs[i].int_value { "$k" } else if p.defs[i].values.is_empty() { squash(p.defs[i].options[k]) } else { std.text.ascii_lower_str(p.defs[i].values[k]) }
+                if spelled == l { p.set_sel(id, k.to_i64()); return true }
+            }
+            false
+        }
+    }
+}
+
+/// Reads a filter's `key=value,key=value` list: turns `main` on and resets keys that are missing.
+pub fn import_list(mut p: Params, main: str, arg: str, keys: Vec<(str, str)>) {
+    p.set_on(main, true)
+    for (_, id) in keys {
+        if p.defs[p.at(id)].kind == .Str { let d = p.d_str(id); p.set_str(id, d) } else { let d = p.d_num(id); p.set_num(id, d) }
+    }
+    for part in arg.split(",") {
+        let cut = part.find("=") ?? part.len()
+        let key = part[0..cut].trim()
+        let value = if cut < part.len() { part[cut + 1..part.len()].trim() } else { "" }
+        for (k, id) in keys {
+            if k != key { continue }
+            // `matrix=bt2020nc:bt709` spans a From and a To parameter.
+            let to = if id.ends_with("From") { "${id[0..id.len() - 4]}To" } else { "" }
+            let c = value.find(":") ?? 0
+            if c > 0 && !to.is_empty() && p.has(to) { let _ = set_spelled(mut p, id, value[0..c].clone()); let _ = set_spelled(mut p, to, value[c + 1..value.len()].clone()) }
+            else { let _ = set_spelled(mut p, id, value) }
+        }
+    }
+}
+
+/// The libplacebo shader list, whose `res=WxH` and `radius` each span two parameters.
+pub fn import_shader(mut p: Params, main: str, arg: str, keys: Vec<(str, str)>) {
+    let rest: Vec<(str, str)> = []
+    for (k, id) in keys { if k != "res" && k != "radius" { rest.push((k.clone(), id.clone())) } }
+    import_list(mut p, main, arg, rest)
+    for part in arg.split(",") {
+        if part.starts_with("res=") {
+            let wh = part[4..part.len()].clone().split("x")
+            if wh.len() == 2 {
+                p.set_num("LibPlaceboShaderResWidth", to_int(wh[0]).to_f64())
+                p.set_num("LibPlaceboShaderResHeight", to_int(wh[1]).to_f64())
+            }
+        }
+        if part.starts_with("radius=") {
+            p.set_num("LibPlaceboShaderRadius", 1.0)
+            let _ = set_spelled(mut p, "LibPlaceboShaderRadiusValue", part[7..part.len()].clone())
+        }
+    }
+}

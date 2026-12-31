@@ -1,0 +1,255 @@
+/// Reads .NET's binary object format (MS-NRBF), which StaxRip saves projects in. It only builds a
+/// tree of plain values: no type in the file is ever looked up or run.
+namespace rip.srip
+
+@derive(Eq, Show) pub enum Val { Null, Bool(bool), Num(f64), Str(str), Bytes(Vec<u8>), Ref(i64) }
+
+pub struct Obj { pub class: str = "", pub fields: Vec<(str, Val)> = [], pub items: Vec<Val> = [] }
+
+pub struct Graph { pub root: i64 = 0, objs: Map<i64, Obj> = Map.new() }
+
+@derive(Eq, Show) pub struct Bad { pub why: str, pub at: u64 }
+
+/// Member names and types, which later objects of the same class refer back to.
+struct Shape { class: str, names: Vec<str>, kinds: Vec<(u8, u8)> }
+
+struct Reader { data: Vec<u8>, at: u64 = 0, g: Graph = Graph {}, shapes: Map<i64, Shape> = Map.new(), next: i64 = -1000000000 }
+
+const DEEPEST: u64 = 200
+
+fn Reader.bad<T>(r: Reader, why: str) -> T fails { Bad } { fail Bad { why: why.clone(), at: r.at } }
+fn Reader.byte(mut r: Reader) -> u8 fails { Bad } {
+    if r.at >= r.data.len() { fail Bad { why: "the file ends early", at: r.at } }
+    let b = r.data[r.at]
+    r.at += 1
+    b
+}
+fn Reader.uint(mut r: Reader, bytes: u64) -> u64 fails { Bad } {
+    let v: u64 = 0
+    for i in 0..bytes { v = v | (r.byte()?.to_u64() << (i * 8)) }
+    v
+}
+fn Reader.i32(mut r: Reader) -> i64 fails { Bad } { let v = r.uint(4)?.to_i64(); if v > 2147483647 { v - 4294967296 } else { v } }
+/// A count of things that take at least `least` bytes each, so a damaged file can't ask for endless memory.
+fn Reader.count(mut r: Reader, least: u64) -> u64 fails { Bad } {
+    let n = r.i32()?
+    if n < 0 || n.to_u64() * least > r.data.len() - r.at { fail Bad { why: "a count is too large", at: r.at } }
+    n.to_u64()
+}
+fn Reader.text(mut r: Reader) -> str fails { Bad } {
+    let n: u64 = 0
+    let shift: u64 = 0
+    while true {
+        let b = r.byte()?.to_u64()
+        n = n | ((b & 127) << shift)
+        if b < 128 { break }
+        shift += 7
+        if shift > 28 { fail Bad { why: "a text length is too large", at: r.at } }
+    }
+    if n > r.data.len() - r.at { fail Bad { why: "a text runs past the end", at: r.at } }
+    let s = std.text.from_utf8_lossy(r.data.view_of()[r.at..r.at + n])
+    r.at += n
+    s
+}
+
+fn Reader.prim(mut r: Reader, kind: u8) -> Val fails { Bad } {
+    match kind {
+        1 => Val.Bool(r.byte()? != 0)
+        2 => Val.Num(r.byte()?.to_f64())
+        3 => {
+            // One character in UTF-8.
+            let first = r.byte()?
+            let more: u64 = if first >= 240 { 3 } else if first >= 224 { 2 } else if first >= 192 { 1 } else { 0 }
+            let b: Vec<u8> = [first]
+            for _ in 0..more { b.push(r.byte()?) }
+            Val.Str(std.text.from_utf8_lossy(b))
+        }
+        5 => { let t = r.text()?; Val.Num(std.num.parse_f64(t) ?? 0.0) }
+        6 => Val.Num(std.f64.from_bits(r.uint(8)?))
+        7 => { let v = r.uint(2)?.to_i64(); Val.Num((if v > 32767 { v - 65536 } else { v }).to_f64()) }
+        8 => Val.Num(r.i32()?.to_f64())
+        9 | 12 => { let v = r.uint(8)?.to_i64(); Val.Num(v.to_f64()) }
+        10 => { let v = r.byte()?.to_i64(); Val.Num((if v > 127 { v - 256 } else { v }).to_f64()) }
+        11 => Val.Num(std.f32.from_bits(r.uint(4)?.to_u32()).to_f64())
+        13 | 16 => Val.Num(r.uint(8)?.to_f64())
+        14 => Val.Num(r.uint(2)?.to_f64())
+        15 => Val.Num(r.uint(4)?.to_f64())
+        17 => Val.Null
+        18 => { let t = r.text()?; Val.Str(t) }
+        _ => fail Bad { why: "unknown value type $kind", at: r.at }
+    }
+}
+
+/// The extra information behind a member's type byte.
+fn Reader.kind_info(mut r: Reader, k: u8) -> u8 fails { Bad } {
+    match k {
+        0 | 7 => r.byte()?
+        3 => { let _ = r.text()?; 0 }
+        4 => { let _ = r.text()?; let _ = r.i32()?; 0 }
+        1 | 2 | 5 | 6 => 0
+        _ => fail Bad { why: "unknown member type $k", at: r.at }
+    }
+}
+
+fn Reader.members(mut r: Reader, id: i64, shape: Shape, depth: u64) -> Val fails { Bad } {
+    let o = Obj { class: shape.class.clone() }
+    for i in 0..shape.names.len() {
+        let (k, p) = shape.kinds[i]
+        let v = if k == 0 { r.prim(p)? } else { r.value(depth + 1)? }
+        o.fields.push((shape.names[i].clone(), v))
+    }
+    r.put(id, o)
+}
+
+/// Structures inside others can share the id 0 or use negative ones; they get an id of their own.
+fn Reader.put(mut r: Reader, id: i64, move o: Obj) -> Val {
+    let key = id
+    if id <= 0 || r.g.objs.contains(id) { r.next += 1; key = r.next }
+    r.g.objs.insert(key, o)
+    Val.Ref(key)
+}
+
+fn Reader.array(mut r: Reader, id: i64, n: u64, kind: u8, prim: u8, depth: u64) -> Val fails { Bad } {
+    if kind == 0 && prim == 2 {
+        if n > r.data.len() - r.at { fail Bad { why: "a byte list runs past the end", at: r.at } }
+        let b = r.data.view_of()[r.at..r.at + n].to_vec()
+        r.at += n
+        return r.put(id, Obj { class: "byte[]", items: [Val.Bytes(b)] })
+    }
+    let o = Obj { class: "[]" }
+    while o.items.len() < n {
+        if kind == 0 { o.items.push(r.prim(prim)?); continue }
+        let skip = r.nulls()?
+        if skip > 0 {
+            if skip > n - o.items.len() { fail Bad { why: "too many empty items", at: r.at } }
+            for _ in 0..skip { o.items.push(Val.Null) }
+        } else { o.items.push(r.value(depth + 1)?) }
+    }
+    r.put(id, o)
+}
+
+/// Reads a run of empty items, if one comes next.
+fn Reader.nulls(mut r: Reader) -> u64 fails { Bad } {
+    if r.at >= r.data.len() { fail Bad { why: "the file ends early", at: r.at } }
+    match r.data[r.at] {
+        13 => { r.at += 1; r.byte()?.to_u64() }
+        14 => { r.at += 1; let n = r.i32()?; if n < 0 { 0 } else { n.to_u64() } }
+        _ => 0
+    }
+}
+
+fn Reader.value(mut r: Reader, depth: u64) -> Val fails { Bad } {
+    if depth > DEEPEST { fail Bad { why: "the objects are nested too deeply", at: r.at } }
+    let tag = r.byte()?
+    match tag {
+        1 => {
+            let id = r.i32()?
+            let like = r.i32()?
+            let shape = match r.shapes.get_view(like) { .Some(s) => Shape { class: s.class.clone(), names: s.names.clone(), kinds: s.kinds.clone() }, .None => fail Bad { why: "an object refers to an unknown class", at: r.at } }
+            r.members(id, shape, depth)?
+        }
+        4 | 5 => {
+            let id = r.i32()?
+            let s = Shape { class: r.text()?, names: [], kinds: [] }
+            let n = r.count(2)?
+            for _ in 0..n { s.names.push(r.text()?) }
+            let kinds: Vec<u8> = []
+            for _ in 0..n { kinds.push(r.byte()?) }
+            for k in kinds { s.kinds.push((k, r.kind_info(k)?)) }
+            if tag == 5 { let _ = r.i32()? }
+            r.shapes.insert(id, Shape { class: s.class.clone(), names: s.names.clone(), kinds: s.kinds.clone() })
+            r.members(id, s, depth)?
+        }
+        6 => { let id = r.i32()?; let t = r.text()?; let _ = r.put(id, Obj { class: "str", items: [Val.Str(t.clone())] }); Val.Str(t) }
+        7 => {
+            let id = r.i32()?
+            let shape = r.byte()?
+            let rank = r.count(4)?
+            let total: u64 = 1
+            for _ in 0..rank {
+                total = total * r.count(0)?
+                if total > 10000000 { fail Bad { why: "an array is too large", at: r.at } }
+            }
+            if shape >= 3 { for _ in 0..rank { let _ = r.i32()? } }
+            let k = r.byte()?
+            let p = r.kind_info(k)?
+            r.array(id, total, k, p, depth)?
+        }
+        8 => { let k = r.byte()?; r.prim(k)? }
+        9 => Val.Ref(r.i32()?)
+        10 => Val.Null
+        12 => { let _ = r.i32()?; let _ = r.text()?; r.value(depth + 1)? }
+        15 => { let id = r.i32()?; let n = r.count(1)?; let p = r.byte()?; r.array(id, n, 0, p, depth)? }
+        16 | 17 => {
+            let id = r.i32()?
+            let n = r.i32()?
+            if n < 0 || n > 10000000 { fail Bad { why: "a list is too large", at: r.at } }
+            r.array(id, n.to_u64(), 2, 0, depth)?
+        }
+        _ => fail Bad { why: "unknown record $tag", at: r.at - 1 }
+    }
+}
+
+/// Reads one serialized object graph.
+pub fn parse(move data: Vec<u8>) -> Graph fails { Bad } {
+    let r = Reader { data }
+    if r.byte()? != 0 { fail Bad { why: "this is not a saved .NET object", at: 0 } }
+    let root = r.i32()?
+    let _ = r.i32()?
+    if r.i32()? != 1 { fail Bad { why: "this is not a saved .NET object", at: 9 } }
+    let _ = r.i32()?
+    while true {
+        if r.at >= r.data.len() { fail Bad { why: "the file ends early", at: r.at } }
+        if r.data[r.at] == 11 { break }
+        let _ = r.value(0)?
+    }
+    let g = std.mem.replace(mut r.g, Graph {})
+    g.root = root
+    g
+}
+
+pub fn Graph.obj(g: Graph, v: Val) -> Option<view Obj> { match v { .Ref(id) => g.objs.get_view(id), _ => .None } }
+
+/// Field names can carry their class, as in `VideoEncoder+_Muxer`, and properties a leading `_`.
+fn same_name(have: str, want: str) -> bool {
+    let i = have.find("+") ?? 0
+    let n = if i > 0 { have[i + 1..have.len()].clone() } else { have.clone() }
+    n == want || n == "_$want" || n == "${want}Value" || n == "<$want>k__BackingField"
+}
+
+pub fn Graph.field(g: Graph, v: Val, name: str) -> Val {
+    let .Some(o) = g.obj(v) else { return Val.Null }
+    for (n, x) in o.fields { if same_name(n, name) { return g.solve(x) } }
+    Val.Null
+}
+/// Texts that are used twice are stored once and referred to.
+fn Graph.solve(g: Graph, v: Val) -> Val {
+    if g.obj(v) is .Some(o) { if (o.class == "str" || o.class == "byte[]") && o.items.len() == 1 { return o.items[0].clone() } }
+    v.clone()
+}
+pub fn Graph.class(g: Graph, v: Val) -> str { match g.obj(v) { .Some(o) => { let i = o.class.find("StaxRip.") ?? 1; if i == 0 { o.class[8..o.class.len()].clone() } else { o.class.clone() } }, .None => "" } }
+
+/// The items of a `List`, or of an array.
+pub fn Graph.list(g: Graph, v: Val) -> Vec<Val> {
+    let out: Vec<Val> = []
+    let items = g.field(v, "items")
+    let n = g.num(v, "size")
+    let from = if items == Val.Null { v.clone() } else { items }
+    if g.obj(from) is .Some(o) {
+        for i in 0..o.items.len() { if from == v || i.to_f64() < n { out.push(g.solve(o.items[i])) } }
+    }
+    out
+}
+/// The pairs of a `Dictionary`.
+pub fn Graph.pairs(g: Graph, v: Val) -> Vec<(str, Val)> {
+    let out: Vec<(str, Val)> = []
+    for x in g.list(g.field(v, "KeyValuePairs")) { if g.field(x, "key") is .Str(k) { out.push((k.clone(), g.field(x, "value"))) } }
+    out
+}
+pub fn Graph.str(g: Graph, v: Val, name: str) -> str { match g.field(v, name) { .Str(s) => s.clone(), _ => "" } }
+pub fn Graph.bool(g: Graph, v: Val, name: str) -> bool { match g.field(v, name) { .Bool(b) => b, _ => false } }
+/// A number, or the number behind an enum.
+pub fn Graph.num(g: Graph, v: Val, name: str) -> f64 {
+    let x = g.field(v, name)
+    match x { .Num(n) => n, .Ref(_) => match g.field(x, "value__") { .Num(n) => n, _ => 0.0 }, _ => 0.0 }
+}

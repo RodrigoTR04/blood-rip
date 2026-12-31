@@ -1,0 +1,128 @@
+/// Tools beside encoding: demuxing, merging, animations, media lists, updates and what happens at the end.
+namespace rip.extras
+
+/// A program that turns a source into something easier to work with before it is opened.
+@derive(std.Json, Eq, Show)
+pub struct Demuxer {
+    pub name: str
+    pub active: bool = false
+    /// Space separated: file types and video codecs it is for. No codecs means any.
+    pub inputs: str = ""
+    pub codecs: str = ""
+    pub tool: str = ""
+    pub arguments: str = ""
+    /// The file that becomes the source.
+    pub output: str = ""
+}
+
+pub fn default_demuxers() -> Vec<Demuxer> {
+    [
+        Demuxer { name: "ffmpeg: Re-mux (M2)TS to MKV", inputs: "m2ts ts", codecs: "hevc h264", tool: "ffmpeg", arguments: "-y -hide_banner -probesize 10M -i %source_file% -map 0 -dn -c copy -ignore_unknown %temp_file%.mkv", output: "%temp_file%.mkv" }
+        Demuxer { name: "eac3to: Demux Video", inputs: "m2ts evo vob", codecs: "h264 vc1 mpeg2video hevc", tool: "eac3to", arguments: "%source_file% -demux", output: "%temp_file%.mkv" }
+        Demuxer { name: "DGIndex: Demux & Index MPEG-2", inputs: "mpg mpeg vob m2ts m2v mts m2t", codecs: "mpeg2video", tool: "dgindex", arguments: "-i %source_files% -ia 2 -fo 0 -yr 1 -tn 1 -om 2 -drc 2 -dsd 0 -dsa 0 -o %temp_file% -hide -exit", output: "%temp_file%.d2v" }
+        Demuxer { name: "D2V Witch: Demux & Index MPEG-2", inputs: "mpg mpeg vob m2ts m2v mts m2t", codecs: "mpeg2video", tool: "d2vwitch", arguments: "--audio-ids all --output %temp_file%.d2v %source_files%", output: "%temp_file%.d2v" }
+    ]
+}
+
+/// The demuxer to use for a source, if one is on and installed. An index only helps engines that read it.
+pub fn choose(list: Vec<Demuxer>, p: rip.Project, tools: rip.tools.Tools) -> Option<Demuxer> {
+    for d in list {
+        if !d.active || !tools.has(d.tool) || !d.inputs.split(" ").contains(rip.files.ext(p.source)) { continue }
+        if !d.codecs.trim().is_empty() && !d.codecs.split(" ").contains(p.video().codec) { continue }
+        if rip.files.ext(d.output) == "d2v" && p.engine == .FFmpeg { continue }
+        return .Some(d.clone())
+    }
+    .None
+}
+
+pub fn demuxer_command(d: Demuxer, env: rip.macros.Env) -> str {
+    let e = env.with_paths(env.tools.is_windows(d.tool))
+    "${env.tools.call(d.tool)} ${rip.macros.expand(e, d.arguments, .Shell)}"
+}
+
+/// Files that belong together, joined without encoding.
+pub fn merge_command(files: Vec<str>, out: str, list: str, tools: rip.tools.Tools) -> str {
+    if tools.has("mkvmerge") {
+        let q: Vec<str> = []
+        for f in files { q.push(rip.enc.esc(f)) }
+        return "${rip.enc.esc(tools.path("mkvmerge"))} --ui-language ${rip.mux.ui_language()} -o ${rip.enc.esc(out)} ${std.text.join(q, " + ")}"
+    }
+    "${rip.enc.esc(tools.path("ffmpeg"))} -y -hide_banner -f concat -safe 0 -i ${rip.enc.esc(list)} -map 0 -dn -ignore_unknown -c copy ${rip.enc.esc(out)}"
+}
+pub fn concat_list(files: Vec<str>) -> str { let t = "ffconcat version 1.0\n"; for f in files { t.push("file '${f.replace("'", "'\\''")}'\n") }; t }
+
+/// Extracts one stream into a file of its own type.
+pub fn demux_command(file: str, s: rip.media.Stream, dir: str, tools: rip.tools.Tools) -> (str, str) {
+    let kind = match s.kind { .Video => "v", .Audio => "a", .Subtitle => "s", _ => "t" }
+    let ext = s.ext()
+    let name = "${rip.files.base(file)} ${kind}${s.nth + 1}${if s.lang == "und" { "" } else { " ${s.lang}" }}${if s.title.is_empty() { "" } else { " ${s.title.replace("/", "-").replace("\n", " ")}" }}"
+    let out = rip.files.join(dir, "$name.$ext")
+    let codec = match s.codec { "mov_text" | "text" => "srt", "pcm_bluray" => if s.bits > 16 { "pcm_s24le" } else { "pcm_s16le" }, _ => "copy" }
+    // ffmpeg names these formats differently from their file types.
+    let format = match ext { "dtsma" | "dtshr" => " -f dts", "thd" => " -f truehd", "hevc" => " -f hevc", "h264" => " -f h264", _ => "" }
+    ("${rip.enc.esc(tools.path("ffmpeg"))} -y -hide_banner -probesize 20M -analyzeduration 20M -i ${rip.enc.esc(file)} -map 0:$kind:${s.nth} -c $codec$format ${rip.enc.esc(out)}", out)
+}
+
+/// A short animation, as GIF or PNG.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Animation { pub start: f64 = 15.0, pub length: f64 = 4.2, pub fps: u64 = 15, pub width: u64 = 480 }
+
+pub fn animation_command(file: str, png: bool, a: Animation, tools: rip.tools.Tools) -> str {
+    let scale = "fps=${a.fps},scale=${a.width}:-2:flags=spline"
+    let head = "${rip.enc.esc(tools.path("ffmpeg"))} -y -hide_banner -ss ${rip.enc.fixed(a.start, 3)} -t ${rip.enc.fixed(a.length, 3)} -i ${rip.enc.esc(file)}"
+    if png { "$head -map 0:v:0 -vf ${rip.enc.quote(scale)} -plays 0 -f apng ${rip.enc.esc("${rip.files.stem(file)}_animated.png")}" }
+    else { "$head -filter_complex ${rip.enc.quote("[0:v:0]$scale,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=floyd_steinberg:diff_mode=rectangle")} -loop 0 ${rip.enc.esc("${rip.files.stem(file)}.gif")}" }
+}
+
+pub fn thumbnails_command(file: str, frames: u64, tools: rip.tools.Tools) -> str {
+    let vf = "select='not(mod(n,${std.num.max(frames / 16, 1)}))',scale=480:-2,tile=4x4:padding=6:margin=6"
+    "${rip.enc.esc(tools.path("ffmpeg"))} -y -hide_banner -i ${rip.enc.esc(file)} -map 0:v:0 -vf ${rip.enc.quote(vf)} -frames:v 1 -update 1 ${rip.enc.esc("${rip.files.stem(file)}_thumbnails.jpg")}"
+}
+
+/// `(label, command)` for what can happen once all jobs are done.
+pub const FINISH: [(str, str); 4] = [("Nothing", ""), ("Standby", "suspend"), ("Hibernate", "hibernate"), ("Shut Down", "poweroff")]
+pub fn finish_command(action: str, tools: rip.tools.Tools) -> str { for (n, c) in FINISH { if n == action && !c.is_empty() { return "${rip.enc.esc(tools.path("systemctl"))} $c" } }; "" }
+
+fn parts(s: str) -> Vec<u64> { let o: Vec<u64> = []; for x in s.replace("v", "").split(".") { o.push(std.num.parse_u64(x.trim()) ?? 0) }; o }
+
+/// Whether version `a` is newer than `b`; both can start with `v`.
+pub fn is_newer(a: str, b: str) -> bool {
+    let x = parts(a)
+    let y = parts(b)
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let p = if i < x.len() { x[i] } else { 0 }
+        let q = if i < y.len() { y[i] } else { 0 }
+        if p != q { return p > q }
+    }
+    false
+}
+
+/// Asks GitHub for the newest release of `repo`. Nothing about the user is sent.
+pub fn check_update(repo: str, tools: rip.tools.Tools) -> str needs { std.sys.Process } {
+    let ok = repo.split("/").len() == 2
+    for i in 0..repo.len() { let c = repo.byte(i); if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '/') { ok = false } }
+    if !ok { return "Set where updates come from first: Settings, Update source, as owner/name on GitHub." }
+    let c = std.sys.command(tools.path("curl"))
+    c.args = ["-fsS", "-m", "20", "-A", "release-checker", "-H", "Accept: application/vnd.github+json", "https://api.github.com/repos/$repo/releases/latest"]
+    let r = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return "Checking for updates needs curl." }
+    if r.status != .Code(0) { return "GitHub could not be asked: ${r.stderr.trim()}" }
+    let v: Option<std.json.Value> = try std.json.decode<std.json.Value>(r.stdout)
+    let .Some(j) = v else { return "GitHub's answer could not be read." }
+    let t: Option<std.json.Value> = try j.get("tag_name")
+    let tag = match t { .Some(x) => x.as_str() ?? "", .None => "" }
+    if tag.is_empty() { "GitHub's answer could not be read." } else if is_newer(tag, rip.VERSION) { "Version $tag is available: https://github.com/$repo/releases" } else { "This is the newest version (${rip.VERSION})." }
+}
+
+/// One line about a file, for the folder list.
+pub fn media_line(m: rip.media.Media) -> str {
+    let v = m.video() ?? rip.media.Stream {}
+    let a: Vec<str> = []
+    for s in m.of(.Audio) { a.push("${s.codec} ${s.channels}ch ${s.lang}") }
+    "${rip.files.name(m.path)}   ${rip.calc.clock(m.seconds)}   ${m.bytes / 1048576} MiB   ${v.codec} ${v.width}x${v.height} ${rip.enc.fixed(v.fps(), 3)} fps ${v.bits} bit   ${std.text.join(a, ", ")}   ${m.of(.Subtitle).len()} subtitles"
+}
+
+/// How a script is started, by its file type.
+pub fn script_command(file: str, tools: rip.tools.Tools) -> str {
+    let q = rip.enc.esc(file)
+    match rip.files.ext(file) { "ps1" => "${rip.enc.esc(tools.path("pwsh"))} -NoProfile -File $q", "py" => "python3 $q", "sh" => "${rip.enc.esc(tools.path("bash"))} $q", _ => q }
+}

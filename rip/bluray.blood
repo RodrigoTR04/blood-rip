@@ -1,0 +1,177 @@
+/// Blu-ray discs: reading playlists and turning one into an MKV source.
+namespace rip.bluray
+
+@derive(Eq, Show, std.Json) pub struct Clip { pub name: str, pub seconds: f64 }
+@derive(Eq, Show, std.Json) pub struct Track { pub pid: u64, pub kind: str, pub codec: str, pub lang: str = "und" }
+@derive(Eq, Show, std.Json)
+pub struct Playlist { pub name: str = "", pub seconds: f64 = 0.0, pub clips: Vec<Clip> = [], pub tracks: Vec<Track> = [], pub chapters: Vec<f64> = [] }
+
+@derive(Eq, Show) pub struct Bad { pub why: str }
+
+fn u(d: Vec<u8>, at: u64, n: u64) -> u64 fails { Bad } {
+    if at + n > d.len() { fail Bad { why: "the playlist ends early" } }
+    let v: u64 = 0
+    for i in 0..n { v = v * 256 + d[at + i].to_u64() }
+    v
+}
+fn text(d: Vec<u8>, at: u64, n: u64) -> str fails { Bad } {
+    if at + n > d.len() { fail Bad { why: "the playlist ends early" } }
+    std.text.from_utf8_lossy(d.view_of()[at..at + n])
+}
+
+fn codec(c: u64) -> (str, str) {
+    match c {
+        0x02 => ("video", "MPEG-2"), 0x1b => ("video", "H.264"), 0x20 => ("video", "H.264 3D"), 0x24 => ("video", "H.265"), 0xea => ("video", "VC-1")
+        0x80 => ("audio", "PCM"), 0x81 => ("audio", "AC3"), 0x82 => ("audio", "DTS"), 0x83 => ("audio", "TrueHD"), 0x84 | 0xa1 => ("audio", "EAC3"), 0x85 => ("audio", "DTS-HD HRA"), 0x86 => ("audio", "DTS-HD MA"), 0xa2 => ("audio", "DTS Express")
+        0x90 => ("subtitle", "PGS"), 0x92 => ("subtitle", "Text"), _ => ("other", "unknown")
+    }
+}
+
+/// Reads an `.mpls` file.
+pub fn parse(name: str, d: Vec<u8>) -> Playlist fails { Bad } {
+    if text(d, 0, 4)? != "MPLS" { fail Bad { why: "this is not a playlist" } }
+    let start = u(d, 8, 4)?
+    let marks = u(d, 12, 4)?
+    let items = u(d, start + 6, 2)?
+    let p = Playlist { name: name.clone() }
+    let begins: Vec<(f64, f64)> = []
+    let at = start + 10
+    for i in 0..items {
+        let len = u(d, at, 2)?
+        let clip = text(d, at + 2, 5)?
+        // The name becomes part of a path.
+        for k in 0..clip.len() { if clip.byte(k) < '0' || clip.byte(k) > '9' { fail Bad { why: "a clip name is not valid" } } }
+        let multi = (u(d, at + 11, 2)? >> 4) & 1
+        let a = u(d, at + 14, 4)?.to_f64() / 45000.0
+        let b = u(d, at + 18, 4)?.to_f64() / 45000.0
+        let secs = std.num.max(b - a, 0.0)
+        begins.push((p.seconds, a))
+        p.seconds += secs
+        p.clips.push(Clip { name: clip, seconds: secs })
+        if i == 0 {
+            let s = at + 34
+            if multi == 1 { let n = u(d, s, 1)?; s = s + 2 + (std.num.max(n, 1) - 1) * 10 }
+            let counts: [u64; 3] = [u(d, s + 4, 1)?, u(d, s + 5, 1)?, u(d, s + 6, 1)?]
+            let e = s + 16
+            for _ in 0..counts[0] + counts[1] + counts[2] {
+                let el = u(d, e, 1)?
+                let kind = u(d, e + 1, 1)?
+                let pid = u(d, e + (if kind == 1 { 2 } else if kind == 2 { 4 } else { 3 }), 2)?
+                let attr = e + 1 + el
+                let al = u(d, attr, 1)?
+                let c = u(d, attr + 1, 1)?
+                let (k, n) = codec(c)
+                let lang = if k == "audio" { text(d, attr + 3, 3)? } else if c == 0x90 { text(d, attr + 2, 3)? } else if c == 0x92 { text(d, attr + 3, 3)? } else { "und" }
+                p.tracks.push(Track { pid, kind: k, codec: n, lang })
+                e = attr + 1 + al
+            }
+        }
+        at = at + 2 + len
+    }
+    if marks > 0 {
+        let n = u(d, marks + 4, 2)?
+        for i in 0..n {
+            let m = marks + 6 + i * 14
+            let item = u(d, m + 2, 2)?
+            if u(d, m + 1, 1)? != 1 || item >= begins.len() { continue }
+            let (from, in_) = begins[item]
+            p.chapters.push(from + u(d, m + 4, 4)?.to_f64() / 45000.0 - in_)
+        }
+    }
+    p
+}
+
+/// Menus and copy-protection dummies repeat one clip many times.
+fn is_loop(p: Playlist) -> bool {
+    for c in p.clips { let n: u64 = 0; for x in p.clips { if x.name == c.name { n += 1 } }; if n > 4 { return true } }
+    false
+}
+
+/// The playlists worth showing: long enough, no loops, no duplicates, longest first.
+pub fn useful(list: Vec<Playlist>, least: f64) -> Vec<Playlist> {
+    let out: Vec<Playlist> = []
+    for p in list {
+        if p.seconds < least || is_loop(p) { continue }
+        let twin = false
+        for o in out { if o.clips == p.clips && o.tracks == p.tracks { twin = true } }
+        if !twin { out.push(p.clone()) }
+    }
+    out.sort_by { a, b => rip.enc.round_even(b.seconds * 1000.0).cmp(rip.enc.round_even(a.seconds * 1000.0)) }
+    out
+}
+
+pub fn is_iso(path: str) -> bool { rip.files.ext(path) == "iso" }
+
+/// The folder with `PLAYLIST` and `STREAM` in it, whichever part of the disc was picked.
+fn root_of(path: str) -> str needs { std.sys.Fs } {
+    for d in [path.clone(), "$path/BDMV", rip.files.dir(path), rip.files.dir(rip.files.dir(path))] { if rip.files.exists("$d/PLAYLIST") && rip.files.exists("$d/STREAM") { return d.clone() } }
+    ""
+}
+pub fn is_disc(path: str) -> bool needs { std.sys.Fs } { is_iso(path) || !root_of(path).is_empty() }
+
+fn unpack(iso: str, what: str, to: str, tools: rip.tools.Tools) -> str needs { std.sys.Process } {
+    let c = std.sys.command(tools.path("7z"))
+    c.args = ["x", "-y", "-bd", "-o$to", "--", iso.clone(), what.clone()]
+    let r = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return "Opening disc images needs 7z." }
+    if r.status == .Code(0) { "" } else { "The disc image can't be read: ${rip.runner.last_lines("${r.stdout}\n${r.stderr}", 3)}" }
+}
+
+@derive(Show, Eq) pub enum DiscError { Read { why: str } }
+
+/// Lists a disc's playlists. For an image, only the small playlist files are unpacked into `temp`.
+pub fn scan(path: str, temp: str, tools: rip.tools.Tools) -> Vec<Playlist> needs { std.sys.Process, std.sys.Fs } fails { DiscError } {
+    let root = if is_iso(path) {
+        let e = unpack(path, "BDMV/PLAYLIST", temp, tools)
+        if !e.is_empty() { fail DiscError.Read { why: e } }
+        "$temp/BDMV"
+    } else { root_of(path) }
+    let list: Vec<Playlist> = []
+    for f in rip.files.list("$root/PLAYLIST") {
+        if rip.files.ext(f) != "mpls" { continue }
+        let d: Option<Vec<u8>> = try std.sys.Fs.read("$root/PLAYLIST/$f")
+        if d is .Some(b) { if (try parse(rip.files.base(f), b)) is .Ok(p) { list.push(p.clone()) } }
+    }
+    if list.is_empty() { fail DiscError.Read { why: "No playlists were found. This does not look like a Blu-ray." } }
+    list
+}
+
+/// Copies one playlist into an MKV with languages and chapters. Returns the new file.
+pub fn remux(c: rip.runner.Ctx, path: str, p: Playlist, temp: str, opts: rip.Options, tools: rip.tools.Tools) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { DiscError } {
+    let root = if is_iso(path) {
+        for x in p.clips { let e = unpack(path, "BDMV/STREAM/${x.name}.m2ts", temp, tools); if !e.is_empty() { fail DiscError.Read { why: e } } }
+        "$temp/BDMV"
+    } else { root_of(path) }
+    let first = "$root/STREAM/${p.clips[0].name}.m2ts"
+    let m = rip.media.probe(tools.path("ffprobe"), first) catch { rip.media.ProbeError.NotFound { .. } => fail DiscError.Read { why: "$first is missing." }, rip.media.ProbeError.Unreadable { .. } => fail DiscError.Read { why: "The video can't be read. Copy-protected discs are not supported." } }
+    let streams: Vec<rip.media.Stream> = []
+    for s in m.streams { let x = s.clone(); for t in p.tracks { if t.pid == s.pid && t.lang != "und" { x.lang = t.lang.clone() } }; streams.push(x) }
+    let named = rip.media.Media { streams }
+    if named.video().is_none() { fail DiscError.Read { why: "The playlist has no readable video. Copy-protected discs are not supported." } }
+    let list = "$temp/${p.name}.ffconcat"
+    let t = "ffconcat version 1.0\n"
+    for x in p.clips { t.push("file '${"$root/STREAM/${x.name}.m2ts".replace("'", "'\\''")}'\nduration ${rip.enc.fixed(x.seconds, 6)}\n") }
+    let marks: Vec<rip.media.Chapter> = []
+    for i in 0..p.chapters.len() { let end = if i + 1 < p.chapters.len() { p.chapters[i + 1] } else { p.seconds }; if end > p.chapters[i] { marks.push(rip.media.Chapter { start: p.chapters[i], end, title: "Chapter ${i + 1}" }) } }
+    let chap = "$temp/${p.name}.ffmeta"
+    for (f, x) in [(list.clone(), t), (chap.clone(), rip.mux.chapters_text(marks, true))] { rip.store.save_text(f, x) catch { std.sys.IoError { .. } => fail DiscError.Read { why: "Could not write to $temp." } } }
+    let map = ""
+    let meta = ""
+    let n: u64 = 0
+    for s in named.of(.Video) { map.push(" -map 0:${s.index}"); n += 1; if s.dv_profile == 0 && n == 1 { break } }
+    let a: u64 = 0
+    for s in rip.source.preferred(named.of(.Audio), opts.preferred_audio) {
+        map.push(" -map 0:${s.index}")
+        // Matroska has no Blu-ray PCM; the plain kind is the same samples.
+        if s.codec == "pcm_bluray" { meta.push(" -c:a:$a ${if s.bits > 16 { "pcm_s24le" } else { "pcm_s16le" }}") }
+        meta.push(" -metadata:s:a:$a language=${rip.enc.esc(s.lang)}")
+        a += 1
+    }
+    let b: u64 = 0
+    for s in rip.source.preferred(named.of(.Subtitle), opts.preferred_subtitles) { map.push(" -map 0:${s.index}"); meta.push(" -metadata:s:s:$b language=${rip.enc.esc(s.lang)}"); b += 1 }
+    let out = "$temp/${p.name}.mkv"
+    let cmd = "${rip.enc.esc(tools.path("ffmpeg"))} -y -hide_banner -probesize 50M -analyzeduration 50M -f concat -safe 0 -i ${rip.enc.esc(list)} -i ${rip.enc.esc(chap)}$map -map_metadata -1 -map_chapters 1 -c copy$meta ${rip.enc.esc(out)}"
+    let r = try rip.runner.run(c, rip.runner.Step { title: "Copy playlist ${p.name} from the disc", command: cmd, slot: 70, seconds: p.seconds })
+    match r { .Ok(_) => {}, .Err(e) => fail DiscError.Read { why: match e { .Failed { why, .. } => why.clone(), _ => "Stopped." } } }
+    if is_iso(path) { let _: Option<()> = try std.sys.Fs.remove_tree("$temp/BDMV") }
+    out
+}

@@ -1,0 +1,107 @@
+/// The external programs and where they are.
+namespace rip.tools
+
+/// `(name, file names to look for, what it does)`.
+pub const CATALOG: [(str, str, str); 46] = [
+    ("curl", "curl", "Checks for updates."),
+    ("systemctl", "systemctl", "Standby and shutdown after the last job."),
+    ("notify-send", "notify-send", "Tells you when the jobs are done."),
+    ("7z", "7z 7zz 7za", "Reads disc images."),
+    ("pwsh", "pwsh", "Runs PowerShell scripts."),
+    ("wine", "wine", "Runs Windows tools such as eac3to and DGIndex."),
+    ("ffmpeg", "ffmpeg", "Decodes, encodes, filters and muxes almost everything. Required."),
+    ("ffprobe", "ffprobe", "Reads what a media file contains. Required."),
+    ("bash", "bash", "Runs command lines with pipes. Required."),
+    ("x264", "x264", "H.264 encoder."),
+    ("x265", "x265", "H.265 encoder."),
+    ("SvtAv1EncApp", "SvtAv1EncApp", "SVT-AV1 encoder."),
+    ("SvtAv1EncApp-Essential", "SvtAv1EncApp-Essential svt-av1-essential", "SVT-AV1-Essential encoder."),
+    ("SvtAv1EncApp-HDR", "SvtAv1EncApp-HDR svt-av1-hdr", "SVT-AV1-HDR encoder."),
+    ("SvtAv1EncApp-PSYEX", "SvtAv1EncApp-PSYEX svt-av1-psyex", "SVT-AV1-PSYEX encoder."),
+    ("SvtAv1EncApp-Tritium", "SvtAv1EncApp-Tritium svt-av1-tritium", "SVT-AV1-Tritium encoder."),
+    ("aomenc", "aomenc", "AV1 reference encoder."),
+    ("rav1e", "rav1e", "AV1 encoder written in Rust."),
+    ("vvencFFapp", "vvencFFapp vvencapp", "H.266 encoder."),
+    ("NVEncC", "nvencc NVEncC64 NVEncC", "NVIDIA hardware encoder."),
+    ("QSVEncC", "qsvencc QSVEncC64 QSVEncC", "Intel hardware encoder."),
+    ("VCEEncC", "vceencc VCEEncC64 VCEEncC", "AMD hardware encoder."),
+    ("vspipe", "vspipe", "Runs VapourSynth scripts."),
+    ("avs2pipemod", "avs2pipemod avs2pipemod64", "Runs AviSynth+ scripts."),
+    ("mkvmerge", "mkvmerge", "Writes MKV and WebM files."),
+    ("mkvextract", "mkvextract", "Extracts tracks from MKV files."),
+    ("mkvinfo", "mkvinfo", "Shows how an MKV file is built."),
+    ("MP4Box", "MP4Box mp4box", "Writes MP4 files."),
+    ("mediainfo", "mediainfo", "Shows details about media files."),
+    ("qaac", "qaac64 qaac", "Apple AAC encoder."),
+    ("fdkaac", "fdkaac", "Fraunhofer AAC encoder."),
+    ("opusenc", "opusenc", "Opus encoder."),
+    ("eac3to", "eac3to", "Converts audio and opens Blu-rays."),
+    ("DeeZy", "deezy", "Dolby Digital encoder front end."),
+    ("flac", "flac", "FLAC encoder."),
+    ("dovi_tool", "dovi_tool", "Reads and edits Dolby Vision metadata."),
+    ("hdr10plus_tool", "hdr10plus_tool", "Reads and edits HDR10+ metadata."),
+    ("d2vwitch", "d2vwitch", "Indexes MPEG-2 video."),
+    ("dgindex", "dgindex DGIndex", "Demuxes and indexes MPEG-2 video."),
+    ("subtitleedit", "subtitleedit SubtitleEdit", "Edits subtitles."),
+    ("mpv", "mpv", "Plays the preview and finished files."),
+    ("vlc", "vlc", "Plays finished files."),
+    ("xdg-open", "xdg-open", "Opens files and links with your default apps."),
+    ("kdialog", "kdialog", "File dialogs on KDE."),
+    ("zenity", "zenity", "File dialogs on GNOME."),
+    ("yt-dlp", "yt-dlp", "Downloads videos."),
+]
+
+@derive(std.Json, Eq, Show)
+pub struct Tools {
+    /// Paths found or chosen, by catalog name.
+    pub found: Vec<rip.Value> = []
+    /// Paths the user set by hand.
+    pub custom: Vec<rip.Value> = []
+}
+
+fn look(list: Vec<rip.Value>, name: str) -> str {
+    for v in list { if v.key == name { return v.value.clone() } }
+    ""
+}
+
+pub fn Tools.has(t: Tools, name: str) -> bool { !look(t.custom, name).is_empty() || !look(t.found, name).is_empty() }
+
+/// The path to run; the plain name when the tool wasn't found, so an error names it.
+pub fn Tools.path(t: Tools, name: str) -> str {
+    let c = look(t.custom, name)
+    if !c.is_empty() { return c }
+    let f = look(t.found, name)
+    if !f.is_empty() { return f }
+    name.clone()
+}
+
+/// Whether the tool is a Windows program, which has to run in Wine.
+pub fn Tools.is_windows(t: Tools, name: str) -> bool { !std.os.windows() && rip.files.ext(t.path(name)) == "exe" }
+/// The start of a command line that runs the tool.
+pub fn Tools.call(t: Tools, name: str) -> str { let q = rip.enc.esc(t.path(name)); if t.is_windows(name) { "${rip.enc.esc(t.path("wine"))} $q" } else { q } }
+/// A path the way the tool expects it: Wine shows the file system as drive Z.
+pub fn Tools.arg(t: Tools, name: str, path: str) -> str { rip.enc.esc(if t.is_windows(name) { wine_path(path) } else { path.clone() }) }
+pub fn wine_path(p: str) -> str { if p.starts_with("/") { "Z:${p.replace("/", "\\")}" } else { p.clone() } }
+
+pub fn Tools.set(mut t: Tools, name: str, path: str) {
+    let rest: Vec<rip.Value> = []
+    for v in t.custom { if v.key != name { rest.push(v.clone()) } }
+    if !path.trim().is_empty() { rest.push(rip.Value { key: name.clone(), value: path.trim() }) }
+    t.custom = rest
+}
+
+/// Searches `extra` (StaxRip's own Apps folder) and then `PATH`.
+pub fn Tools.scan(mut t: Tools, extra: str) needs { std.sys.Fs, std.sys.Env } {
+    t.found = []
+    let dirs = "$extra:${std.sys.Env.var("PATH") ?? ""}".split(":")
+    for (name, files, _) in CATALOG {
+        let hit = ""
+        for d in dirs {
+            for f in files.split(" ") {
+                let p = rip.files.join(d, f)
+                if hit.is_empty() && !d.is_empty() && rip.files.exists(p) { hit = p }
+            }
+        }
+        if !hit.is_empty() { t.found.push(rip.Value { key: name.clone(), value: hit }) }
+    }
+}

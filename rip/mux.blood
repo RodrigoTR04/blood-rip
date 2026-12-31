@@ -1,0 +1,303 @@
+/// Writing the finished file with mkvmerge, MP4Box, ffmpeg or the user's own command.
+namespace rip.mux
+
+pub const NAMES: [str; 20] = ["MKV (mkvmerge)", "MP4 (mp4box)", "WebM (mkvmerge)", "ffmpeg | MKV", "ffmpeg | MP4", "ffmpeg | WEBM", "ffmpeg | MOV", "ffmpeg | AVI", "ffmpeg | TS", "ffmpeg | ASF", "ffmpeg | FLV", "ffmpeg | ISMV", "ffmpeg | IVF", "ffmpeg | MPG", "ffmpeg | MXF", "ffmpeg | NUT", "ffmpeg | OGG", "ffmpeg | WMV", "Command Line", "No Muxing"]
+
+fn is_ffmpeg(name: str) -> bool { name.starts_with("ffmpeg | ") }
+
+/// The container's extension, or empty when the encoder's own file is the result.
+pub fn ext(name: str) -> str {
+    match name {
+        "MKV (mkvmerge)" => "mkv", "MP4 (mp4box)" => "mp4", "WebM (mkvmerge)" => "webm"
+        _ => if is_ffmpeg(name) { std.text.ascii_lower_str(name[9..name.len()].clone()) } else { "" }
+    }
+}
+
+const MKV_IN: str = "avi wav ivf obu mp4 m4v m4a aac flv mov 264 h264 avc 265 h265 hevc hvc ac3 ec3 eac3 thd mkv mka webm mp2 mpa mp3 ogg ogm dts dtsma dtshr dtshd mpg m2v mpv vob mpeg ts m2ts opus flac"
+const MP4_IN: str = "ts m2ts ivf obu mpg m2v flac avi opus ac3 ec3 eac3 thd mp4 m4a aac mov 264 h264 avc 265 h265 hevc hvc 266 h266 vvc mp2 mpa mp3"
+
+/// The file types the container takes; empty means any.
+pub fn inputs(name: str) -> str {
+    match name {
+        "MKV (mkvmerge)" => MKV_IN, "MP4 (mp4box)" => MP4_IN, "WebM (mkvmerge)" | "ffmpeg | WEBM" => "mkv webm mka ogg opus ivf"
+        "ffmpeg | AVI" => "avi mp2 mp3 ac3 mpa wav h264 mkv", _ => ""
+    }
+}
+pub fn takes(name: str, e: str) -> bool {
+    let list = inputs(name)
+    list.is_empty() || list.split(" ").contains(e)
+}
+
+/// Containers that hold text subtitles only.
+pub fn text_only(name: str) -> bool { let e = ext(name); e == "mp4" || e == "webm" || e == "mov" || e == "ismv" }
+
+/// The container for a file type.
+pub fn for_ext(e: str, tools: rip.tools.Tools) -> str {
+    for n in NAMES { if ext(n) == e && tools.has(tool(n)) { return n.clone() } }
+    ""
+}
+
+/// The container to use when `name` can't hold what the encoder writes: the same file type if possible.
+pub fn fitting(name: str, e: str) -> str {
+    if e.is_empty() || takes(name, e) { return name.clone() }
+    if ext(name) != "mkv" && takes("MP4 (mp4box)", e) { "MP4 (mp4box)" } else { "ffmpeg | MKV" }
+}
+
+const RAW: [str; 10] = ["264", "h264", "avc", "265", "h265", "hevc", "hvc", "266", "h266", "vvc"]
+fn is_vvc(e: str) -> bool { e == "vvc" || e == "266" || e == "h266" }
+
+/// Whether ffmpeg can't mux this file type itself: raw streams have no timestamps, and ffmpeg
+/// can't work them out for frames that are stored out of order.
+pub fn needs_times(name: str, e: str) -> bool { is_ffmpeg(name) && rip.files.is_one(RAW, e) }
+
+/// The program that adds them; empty when none is installed.
+pub fn timer(e: str, tools: rip.tools.Tools) -> str { if !is_vvc(e) && tools.has("mkvmerge") { "mkvmerge" } else if tools.has("MP4Box") { "MP4Box" } else { "" } }
+
+/// Joins raw streams into one file with timestamps. Returns the command and the file.
+pub fn add_times(p: rip.Project, tools: rip.tools.Tools, videos: Vec<str>) -> (str, str) {
+    let mkv = timer(rip.files.ext(videos[0]), tools) == "mkvmerge"
+    let to = p.temp(if mkv { "_out_timed.mkv" } else { "_out_timed.mp4" })
+    let s = if mkv { "${q(tools.path("mkvmerge"))} --ui-language ${ui_language()} -o ${q(to)} --default-duration 0:${p.out_fps_num}/${p.out_fps_den}p" } else { "${q(tools.path("MP4Box"))} -fps ${p.out_fps_num}/${p.out_fps_den}" }
+    for i in 0..videos.len() { s.push(if mkv { "${if i > 0 { " +" } else { "" }} ${q(videos[i])}" } else { " ${if i > 0 { "-cat" } else { "-add" }} ${q(videos[i])}" }) }
+    if !mkv { s.push(" -new ${q(to)}") }
+    (s, to)
+}
+
+/// The tool that must be installed.
+pub fn tool(name: str) -> str {
+    match name { "MKV (mkvmerge)" | "WebM (mkvmerge)" => "mkvmerge", "MP4 (mp4box)" => "MP4Box", "No Muxing" | "Command Line" => "bash", _ => "ffmpeg" }
+}
+
+/// mkvmerge track ids by kind, read from `mkvmerge --identify`.
+pub fn track_ids(identify: str, kind: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for l in identify.lines() {
+        if !l.starts_with("Track ID ") || !l.contains(": $kind") { continue }
+        let n: Option<u64> = try std.num.parse_u64(l[9..l.len()].clone().split(":")[0])
+        if n is .Some(v) { out.push(v) }
+    }
+    out
+}
+
+/// One input file and mkvmerge's description of it.
+pub struct Input { pub file: str, pub identify: str = "" }
+
+fn identify(list: Vec<Input>, file: str) -> str { for i in list { if i.file == file { return i.identify.clone() } }; "" }
+fn yes(b: bool) -> str { if b { "1" } else { "0" } }
+fn q(s: str) -> str { rip.enc.esc(s) }
+
+fn dar_text(p: rip.Project) -> str {
+    let d = p.muxer.dar.trim()
+    if d == "auto" || d == "0" { return rip.enc.fixed(rip.calc.target_dar(p), 6) }
+    d.replace(":", "/")
+}
+
+/// The file a track is muxed from: what this job encoded, or the track itself.
+pub fn track_file(t: rip.Track) -> str { if t.output.is_empty() { t.file.clone() } else { t.output.clone() } }
+
+fn mkvmerge(p: rip.Project, tools: rip.tools.Tools, videos: Vec<str>, ids: Vec<Input>, tags_file: str) -> str {
+    let m = p.muxer
+    let webm = m.name.starts_with("WebM")
+    let s = "${q(tools.path("mkvmerge"))} -o ${q(p.target)}"
+    let vid = track_ids(identify(ids, if videos.is_empty() { "" } else { videos[0] }), "video")
+    let v = if vid.is_empty() { 0 } else { vid[0] }
+    s.push(" --no-audio --no-subtitles --no-chapters --no-attachments --no-track-tags --no-global-tags")
+    if m.video_lang != "und" { s.push(" --language $v:${q(m.video_lang)}") }
+    if !m.video_title.is_empty() { s.push(" --track-name ${q("$v:${m.video_title}")}") }
+    let dar = dar_text(p)
+    if !dar.is_empty() { s.push(" --aspect-ratio $v:$dar") }
+    else if rip.calc.needs_ar_flag(p) && p.encoder == "copy" { s.push(" --aspect-ratio $v:${rip.enc.fixed(rip.calc.target_dar(p), 6)}") }
+    if !m.timestamps.is_empty() { s.push(" --timestamps $v:${q(m.timestamps)}") }
+    else if !videos.is_empty() && rip.files.is_one(rip.files.VIDEO_ONLY, rip.files.ext(videos[0])) && rip.files.ext(videos[0]) != "ivf" { s.push(" --default-duration $v:${p.out_fps_num}/${p.out_fps_den}p") }
+    for i in 0..videos.len() { s.push("${if i > 0 { " +" } else { "" }} ${q(videos[i])}") }
+    for t in p.tracks {
+        if t.profile == "None" || t.file.is_empty() { continue }
+        let f = track_file(t)
+        let found = track_ids(identify(ids, f), "audio")
+        let nth = if t.output.is_empty() && t.stream >= 0 { t.stream.to_u64() } else { 0 }
+        let id = if nth < found.len() { found[nth] } else { nth }
+        s.push(" --no-video --no-subtitles --no-chapters --no-attachments --no-track-tags --no-global-tags --audio-tracks $id --language $id:${q(t.lang)}")
+        s.push(" --track-name ${q("$id:${t.title}")}")
+        // An encoded file already has the delay in it.
+        if t.delay != 0 && t.output.is_empty() { s.push(" --sync $id:${t.delay}") }
+        s.push(" --default-track-flag $id:${yes(t.default)} --forced-display-flag $id:${yes(t.forced)} --commentary-flag $id:${yes(t.commentary)} ${q(f)}")
+    }
+    for x in p.subtitles {
+        if !x.enabled { continue }
+        let found = track_ids(identify(ids, x.file), "subtitles")
+        let nth = if x.stream >= 0 { x.stream.to_u64() } else { 0 }
+        let id = if nth < found.len() { found[nth] } else { nth }
+        if x.stream >= 0 { s.push(" --no-audio --no-video --no-chapters --no-attachments --no-track-tags --no-global-tags --subtitle-tracks $id") }
+        s.push(" --language $id:${q(x.lang)} --track-name ${q("$id:${x.title}")} --default-track-flag $id:${yes(x.default)} --forced-display-flag $id:${yes(x.forced)} --commentary-flag $id:${yes(x.commentary)} --hearing-impaired-flag $id:${yes(x.hearing_impaired)} ${q(x.file)}")
+    }
+    if !webm && !m.chapters.is_empty() { s.push(" --chapters ${q(m.chapters)}") }
+    if !m.cover.is_empty() { s.push(" --attach-file ${q(m.cover)}") }
+    for a in m.attachments { s.push(" --attach-file ${q(a)}") }
+    if !m.title.is_empty() { s.push(" --title ${q(m.title)}") }
+    if p.encoder == "copy" && !p.ranges.is_empty() {
+        let parts: Vec<str> = []
+        // mkvmerge counts frames from 1 and leaves the end frame out.
+        for r in p.ranges { parts.push("${r.start + 1}-${r.end + 2}") }
+        s.push(" --split parts-frames:${std.text.join(parts, ",+")}")
+    }
+    if !tags_file.is_empty() { s.push(" --global-tags ${q(tags_file)}") }
+    s.push(" --engage append_and_split_flac --ui-language ${ui_language()}${more(m)}")
+    s
+}
+/// Builds with translations know English as `en_US`, the Windows build as `en`.
+pub fn ui_language() -> str { if std.os.windows() { "en" } else { "en_US" } }
+fn more(m: rip.Muxer) -> str { if m.switches.trim().is_empty() { "" } else { " ${m.switches.trim()}" } }
+
+/// `:` separates MP4Box options, so names can't contain it.
+fn box_name(s: str) -> str { s.replace(":", " -") }
+
+fn mp4box(p: rip.Project, tools: rip.tools.Tools, videos: Vec<str>) -> str {
+    let m = p.muxer
+    let s = q(tools.path("MP4Box"))
+    let par = if m.dar.trim().is_empty() && !(p.encoder == "copy" && rip.calc.needs_ar_flag(p)) { "" } else { let r = rip.calc.target_par(p); ":par=${r.x}:${r.y}" }
+    for i in 0..videos.len() {
+        let e = rip.files.ext(videos[i])
+        if i == 0 {
+            if rip.files.is_one(rip.files.VIDEO_ONLY, e) && e != "ivf" && e != "obu" { s.push(" -fps ${p.out_fps_num}/${p.out_fps_den}") }
+            s.push(" -add ${q("${videos[i]}#video$par:name=${box_name(m.video_title)}${if m.video_lang == "und" { "" } else { ":lang=${m.video_lang}" }}")}")
+        } else { s.push(" -cat ${q(videos[i])}") }
+    }
+    let any = false
+    for t in p.tracks { if t.default { any = true } }
+    for t in p.tracks {
+        if t.profile == "None" || t.file.is_empty() { continue }
+        let f = track_file(t)
+        let a = "$f#audio:lang=${t.lang}"
+        if t.delay != 0 && t.output.is_empty() { a.push(":delay=${t.delay}") }
+        a.push(":name=${box_name(t.title)}")
+        a.push(if t.default { ":tkhd=3:group=1" } else if any { ":tkhd=0:group=1" } else { "" })
+        s.push(" -add ${q(a)}")
+    }
+    let sub_default = false
+    for x in p.subtitles { if x.enabled && x.default { sub_default = true } }
+    for x in p.subtitles {
+        if !x.enabled { continue }
+        let a = "${x.file}:lang=${x.lang}:name=${box_name(x.title)}"
+        a.push(if x.default { ":tkhd=3:group=2" } else if sub_default { ":tkhd=0:group=2" } else { "" })
+        if x.forced { a.push(":txtflags=0xC0000000") }
+        s.push(" -add ${q(a)}")
+    }
+    if !m.chapters.is_empty() { s.push(" -chap ${q(m.chapters)}") }
+    s.push(more(m))
+    let tags: Vec<str> = []
+    if !m.title.is_empty() { tags.push("name=${box_name(m.title)}") }
+    if !m.cover.is_empty() { tags.push("cover=${m.cover}") }
+    for v in m.tags { tags.push("${v.key}=${box_name(v.value)}") }
+    if !tags.is_empty() { s.push(" -itags ${q(std.text.join(tags, ":"))}") }
+    "$s -new ${q(p.target)}"
+}
+
+fn ffmpeg(p: rip.Project, tools: rip.tools.Tools, video: str) -> str {
+    let m = p.muxer
+    let e = ext(m.name)
+    let s = "${q(tools.path("ffmpeg"))} -y -hide_banner"
+    // Raw streams have no timestamps, so give them the frame rate.
+    if rip.files.is_one(rip.files.VIDEO_ONLY, rip.files.ext(video)) && rip.files.ext(video) != "ivf" { s.push(" -fflags +genpts -framerate ${p.out_fps_num}/${p.out_fps_den}") }
+    s.push(" -i ${q(video)}")
+    let map = " -map 0:v:0"
+    let meta = ""
+    let n: u64 = 1
+    let ai: u64 = 0
+    for t in p.tracks {
+        if t.profile == "None" || t.file.is_empty() { continue }
+        if t.delay != 0 && t.output.is_empty() { s.push(" -itsoffset ${rip.enc.fixed(t.delay.to_f64() / 1000.0, 3)}") }
+        s.push(" -i ${q(track_file(t))}")
+        map.push(" -map $n:a:${if t.output.is_empty() && t.stream >= 0 { t.stream } else { 0 }}")
+        meta.push(" -metadata:s:a:$ai language=${q(t.lang)} -metadata:s:a:$ai title=${q(t.title)} -disposition:a:$ai ${flags(t.default, t.forced, t.commentary, false)}")
+        n += 1
+        ai += 1
+    }
+    let si: u64 = 0
+    let text = e == "mp4" || e == "mov" || e == "ismv"
+    for x in p.subtitles {
+        if !x.enabled || !(text || e == "mkv" || e == "webm" || e == "nut") { continue }
+        s.push(" -i ${q(x.file)}")
+        map.push(" -map $n:s:${if x.stream >= 0 { x.stream } else { 0 }}")
+        meta.push(" -metadata:s:s:$si language=${q(x.lang)} -metadata:s:s:$si title=${q(x.title)} -disposition:s:$si ${flags(x.default, x.forced, x.commentary, x.hearing_impaired)}")
+        n += 1
+        si += 1
+    }
+    if !m.chapters.is_empty() && rip.files.ext(m.chapters) == "ffmeta" { s.push(" -i ${q(m.chapters)}"); map.push(" -map_chapters $n") } else { map.push(" -map_chapters -1") }
+    if !m.title.is_empty() { meta.push(" -metadata title=${q(m.title)}") }
+    for v in m.tags { meta.push(" -metadata ${q("${v.key}=${v.value}")}") }
+    if m.video_lang != "und" { meta.push(" -metadata:s:v:0 language=${q(m.video_lang)}") }
+    if !m.video_title.is_empty() { meta.push(" -metadata:s:v:0 title=${q(m.video_title)}") }
+    let dar = dar_text(p)
+    if !dar.is_empty() { meta.push(" -aspect $dar") }
+    let subs = if si == 0 { "" } else if text { " -c:s mov_text" } else if e == "webm" { " -c:s webvtt" } else { " -c:s copy" }
+    "$s$map -map_metadata -1 -c:v copy -c:a copy$subs -strict -2$meta${if text { " -movflags +faststart" } else { "" }}${more(m)} ${q(p.target)}"
+}
+fn flags(default: bool, forced: bool, commentary: bool, hearing: bool) -> str {
+    let f: Vec<str> = []
+    if default { f.push("default") }
+    if forced { f.push("forced") }
+    if commentary { f.push("comment") }
+    if hearing { f.push("hearing_impaired") }
+    if f.is_empty() { "0" } else { std.text.join(f, "+") }
+}
+
+/// The muxing command, or empty when nothing has to be muxed.
+pub fn command(p: rip.Project, tools: rip.tools.Tools, videos: Vec<str>, ids: Vec<Input>, tags_file: str) -> str {
+    match p.muxer.name {
+        "No Muxing" => "", "Command Line" => p.muxer.command.clone()
+        "MKV (mkvmerge)" | "WebM (mkvmerge)" => mkvmerge(p, tools, videos, ids, tags_file)
+        "MP4 (mp4box)" => mp4box(p, tools, videos)
+        _ => if videos.is_empty() { "" } else { ffmpeg(p, tools, videos[0]) }
+    }
+}
+
+fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// Matroska's global tags file.
+pub fn tags_xml(tags: Vec<rip.Value>) -> str {
+    let s = "<Tags>\n"
+    for t in tags { s.push("  <Tag><Simple><Name>${xml(t.key)}</Name><String>${xml(t.value)}</String></Simple></Tag>\n") }
+    s.push("</Tags>\n")
+    s
+}
+
+/// Chapters that lie in the kept ranges, moved to where they are in the output.
+pub fn cut_chapters(list: Vec<rip.media.Chapter>, ranges: Vec<rip.Range>, fps: f64) -> Vec<rip.media.Chapter> {
+    if ranges.is_empty() || fps <= 0.0 { return list.clone() }
+    let out: Vec<rip.media.Chapter> = []
+    let offset: f64 = 0.0
+    for r in ranges {
+        let a = r.start.to_f64() / fps
+        let b = (r.end + 1).to_f64() / fps
+        for c in list {
+            if c.start >= a && c.start < b { out.push(rip.media.Chapter { start: offset + c.start - a, end: offset + std.num.min(c.end, b) - a, title: c.title.clone() }) }
+        }
+        offset += b - a
+    }
+    out
+}
+
+fn stamp(s: f64) -> str {
+    let ms = rip.enc.round_even(s * 1000.0).to_u64()
+    let two = "${ms / 60000 % 60 + 100}"
+    let sec = "${ms / 1000 % 60 + 100}"
+    let frac = "${ms % 1000 + 1000}"
+    let h = "${ms / 3600000 + 100}"
+    "${h[1..3].clone()}:${two[1..3].clone()}:${sec[1..3].clone()}.${frac[1..4].clone()}"
+}
+
+/// Chapters as OGM text for mkvmerge and MP4Box, or as ffmpeg metadata.
+pub fn chapters_text(list: Vec<rip.media.Chapter>, for_ffmpeg: bool) -> str {
+    let s = if for_ffmpeg { ";FFMETADATA1\n" } else { "" }
+    for i in 0..list.len() {
+        let c = list[i]
+        if for_ffmpeg {
+            let title = c.title.replace("\\", "\\\\").replace("=", "\\=").replace(";", "\\;").replace("#", "\\#").replace("\n", " ")
+            s.push("[CHAPTER]\nTIMEBASE=1/1000\nSTART=${rip.enc.round_even(c.start * 1000.0)}\nEND=${rip.enc.round_even(c.end * 1000.0)}\ntitle=$title\n")
+        } else {
+            let k = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
+            s.push("CHAPTER$k=${stamp(c.start)}\nCHAPTER${k}NAME=${c.title.replace("\n", " ")}\n")
+        }
+    }
+    s
+}

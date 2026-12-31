@@ -1,0 +1,542 @@
+/// The pages of the window.
+namespace app
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let l = look_of(s)
+    let root = v.style(ui.Style { bg: .Some(l.t.bg) })
+    let side = v.style(ui.Style { bg: .Some(l.t.surface), pad: ui.Insets.all(8.0) })
+    let pad = v.style(ui.Style { pad: ui.Insets.all(14.0) })
+    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        menu_bar(mut v, l, s)
+        v.row("top", ui.Box { h: .Fill }) { mut v =>
+            v.col("nav", ui.Box { w: .Fixed { pt: 132.0 }, h: .Fill, gap: 2.0, style: side }) { mut v =>
+                for i in 6..PAGES.len() {
+                    let (page, name) = PAGES[i]
+                    let on = page == s.page
+                    let st = v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, font: body(), color: .Some(if on { ui.Color.from_rgb(0xffffff, 1.0) } else { l.t.text }), bg: .Some(if on { l.t.accent } else { l.t.surface }), hover_bg: .Some(if on { l.t.accent } else { ui.Color.over_srgb(l.t.surface, l.t.text, 0.08) }) })
+                    v.row_ix(i, ui.Box { style: st }) { mut v => v.on_click(.Go(page)); v.label(name) }
+                }
+            }
+            v.scroll("page", ui.Box { h: .Fill, gap: 12.0, style: pad }) { mut v =>
+                match s.page {
+                    .Main => main_page(mut v, l, s), .Picture => picture_page(mut v, l, s), .Filters => filters_page(mut v, l, s), .Encoder => encoder_page(mut v, l, s)
+                    .Audio => audio_page(mut v, l, s), .Container => container_page(mut v, l, s), .Jobs => jobs_page(mut v, l, s), .Settings => { settings_page(mut v, l, s); more_settings(mut v, l, s) }
+                    .Disc => disc_page(mut v, l, s), .Compare => compare_page(mut v, l, s), .Demux => demux_page(mut v, l, s), .Media => media_page(mut v, l, s), .Menu => menu_page(mut v, l, s), .Text => card(mut v, l, "text", s.title) { mut v => dim(mut v, l, "t", s.text_) }
+                    .Tools => tools_page(mut v, l, s), .Events => events_page(mut v, l, s), .Macros => macros_page(mut v, l, s)
+                }
+            }
+        }
+        assistant(mut v, l, s)
+    }
+    for i in 0..s.set.menu.len() { if key_of(s.set.menu[i].key) is .Some((k, m)) { v.key(k, m, .Do { what: "menu", at: i }) } }
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Menu(""))
+}
+
+/// Reads `Ctrl+Shift+O` or `F5`.
+pub fn key_of(t: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    let m = ui.Mods {}
+    let parts = t.split("+")
+    for i in 0..parts.len() {
+        let p = std.text.ascii_lower_str(parts[i].trim())
+        if i + 1 < parts.len() { match p { "ctrl" => m.cmd = true, "shift" => m.shift = true, "alt" => m.opt = true, _ => return .None }; continue }
+        if p.len() == 1 { return .Some((ui.KeyIn.Char { ch: p.byte(0).to_u32() }, m)) }
+        if p.starts_with("f") { let n = std.num.parse_u64(p[1..p.len()].clone()) ?? 0; if n > 0 && n < 25 { return .Some((ui.KeyIn.F { n: n.to_u8() }, m)) } }
+        return match p { "enter" => .Some((ui.KeyIn.Enter, m)), "space" => .Some((ui.KeyIn.Space, m)), "delete" => .Some((ui.KeyIn.Delete, m)), "home" => .Some((ui.KeyIn.Home, m)), "end" => .Some((ui.KeyIn.End, m)), _ => .None }
+    }
+    .None
+}
+
+/// `File | Open` -> `(File, Open)`.
+fn split_path(p: str) -> (str, str) { let i = p.find("|") ?? 0; if i == 0 { ("Tools", p.trim()) } else { (p[0..i].trim(), p[i + 1..p.len()].trim()) } }
+
+/// The user's own menu. The open group's entries appear in a row of columns below it.
+fn menu_bar(mut v: ui.View<Msg>, l: Look, s: State) {
+    let bar = v.style(ui.Style { bg: .Some(l.t.surface), pad: ui.Insets.xy(8.0, 3.0), border_w: 1.0, border: .Some(l.t.border) })
+    let item = v.style(ui.Style { pad: ui.Insets.xy(10.0, 4.0), radius: 5.0, font: body(), color: .Some(l.t.text), hover_bg: .Some(ui.Color.over_srgb(l.t.surface, l.t.text, 0.1)) })
+    let groups: Vec<str> = []
+    for m in s.set.menu { let (g, _) = split_path(m.path); if !groups.contains(g) { groups.push(g) } }
+    if !groups.contains("Scripts") { groups.push("Scripts") }
+    v.row("menubar", ui.Box { gap: 2.0, style: bar }) { mut v =>
+        for i in 0..groups.len() { v.row_ix(i, ui.Box { w: .Hug, style: item }) { mut v => v.on_click(.Menu("bar:${groups[i]}")); v.label(groups[i]) } }
+    }
+    for g in groups {
+        if s.menu != "bar:$g" { continue }
+        let list: Vec<(str, str, u64)> = []
+        for i in 0..s.set.menu.len() { let (a, b) = split_path(s.set.menu[i].path); if a == g { list.push((if s.set.menu[i].key.is_empty() { b } else { "$b   ${s.set.menu[i].key}" }, "menu", i)) } }
+        if g == "Scripts" { for i in 0..s.scripts.len() { list.push((rip.files.name(s.scripts[i]), "script", i)) }; list.push(("Open Scripts Folder", "scripts", 0)) }
+        v.row("menuopen", ui.Box { gap: 6.0, style: bar }) { mut v =>
+            for c in 0..(list.len() + 6) / 7 {
+                v.col_ix(c, ui.Box { w: .Fixed { pt: 250.0 } }) { mut v =>
+                    for i in c * 7..std.num.min((c + 1) * 7, list.len()) { let (n, what, at) = list[i].clone(); v.row_ix(i, ui.Box { style: item }) { mut v => v.on_click(.Do { what, at }); v.label(n) } }
+                }
+            }
+        }
+    }
+}
+
+fn disc_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    head(mut v, l, "h", rip.files.name(s.disc))
+    dim(mut v, l, "d", if s.running("disc") { "Copying the playlist to an MKV file. This takes as long as reading the disc…" } else { "Choose the playlist to encode. The film is usually the longest." })
+    for i in 0..s.playlists.len() { v.row_ix(i, ui.Box { gap: 10.0, align: .Center }) { mut v => go(mut v, l, "o", "Open", "playlist", i); txt(mut v, l, "t", rip.cli.playlist_text(s.playlists[i])) } }
+}
+
+/// The file name, with its folder when two videos are called the same.
+fn rival_name(s: State, i: u64) -> str {
+    let f = s.rivals[i].p.source.clone()
+    let n = rip.files.name(f)
+    for k in 0..s.rivals.len() { if k != i && rip.files.name(s.rivals[k].p.source) == n { return "${rip.files.name(rip.files.dir(f))}/$n" } }
+    n
+}
+
+fn compare_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        go(mut v, l, "add", "Add Videos…", "compare-add", 0)
+        go(mut v, l, "both", "Add Source and Target", "compare-both", 0)
+        menu(mut v, l, s, "zoom", "Zoom ${s.zoom}x", ["1x", "2x", "4x", "8x"], 110.0)
+        dim(mut v, l, "f", "Frame")
+        field(mut v, l, s, "cframe", "Frame", "${s.cframe}", .Fixed { pt: 90.0 })
+    }
+    v.row("tabs", ui.Box { gap: 6.0 }) { mut v => for i in 0..s.rivals.len() { btn(mut v, l, "t$i", "${if i == s.rival { "> " } else { "" }}${rival_name(s, i)}", .Do { what: "compare", at: i }) } }
+    if s.rival >= s.rivals.len() { dim(mut v, l, "none", "Add two or more videos, then switch between them to see how the same frame differs."); return }
+    let r = s.rivals[s.rival]
+    if !r.image.is_none() { v.image("img", ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, r.image) }
+    let x = r.p.video()
+    v.row("i", ui.Box { gap: 8.0, align: .Center }) { mut v => dim(mut v, l, "d", "${x.width}x${x.height}   ${x.codec}   ${r.p.media.bytes / 1048576} MiB   ${r.p.media.bit_rate / 1000} kbit/s   ${x.frames} frames"); go(mut v, l, "x", "Remove", "compare-del", s.rival) }
+}
+
+fn demux_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    v.row("bar", ui.Box { gap: 8.0 }) { mut v => go(mut v, l, "o", "Open File…", "demux-pick", 0); if !s.demux.source.is_empty() { main_btn(mut v, l, "go", if s.running("demux") { "Demuxing…" } else { "Demux" }, s.ticked.is_empty() || s.running("demux"), "demux-go") } }
+    if s.demux.source.is_empty() { dim(mut v, l, "none", "Writes the streams you choose to files of their own."); return }
+    txt(mut v, l, "n", rip.files.name(s.demux.source))
+    v.row("dir", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "demux-dir", "Folder", s.demux_dir, .Fill); go(mut v, l, "b", "Browse…", "demux-dir", 0) }
+    for x in s.demux.media.streams { if x.kind != .Other { check(mut v, l, "tick:${x.index}", "${x.index}   ${x.codec} ${x.profile}   ${x.lang}   ${if x.kind == .Audio { "${x.channels} ch" } else if x.kind == .Video { "${x.width}x${x.height}" } else { "" }}   ${x.title}", s.ticked.contains(x.index)) } }
+}
+
+fn media_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    v.row("bar", ui.Box { gap: 8.0 }) { mut v => go(mut v, l, "f", "File…", "media-file", 0); go(mut v, l, "d", "Folder…", "media-folder", 0); go(mut v, l, "s", "Current Source", "media-source", 0) }
+    if s.running("media") { dim(mut v, l, "w", "Reading…") } else if s.title == "Media Info" { dim(mut v, l, "t", s.text_) }
+}
+
+fn menu_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    dim(mut v, l, "h", "Each entry has a place such as File | Open, a command, and a key such as Ctrl+Shift+O. Commands are the ones of `blood-rip commands`, a page, or `run` with any program. Macros are filled in.")
+    v.row("bar", ui.Box { gap: 8.0 }) { mut v => go(mut v, l, "a", "Add Entry", "menu-add", 0); go(mut v, l, "r", "Back to Default", "menu-reset", 0) }
+    for i in 0..s.set.menu.len() {
+        let m = s.set.menu[i]
+        v.row_ix(i, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            field(mut v, l, s, "menu-path:$i", "Place", m.path, .Fixed { pt: 270.0 }); field(mut v, l, s, "menu-command:$i", "Command", m.command, .Fill); field(mut v, l, s, "menu-key:$i", "Key", m.key, .Fixed { pt: 110.0 })
+            go(mut v, l, "u", "Up", "menu-up", i); go(mut v, l, "x", "Remove", "menu-del", i)
+        }
+    }
+}
+
+/// The bar at the bottom: what to fix next, or the button that queues the job.
+fn assistant(mut v: ui.View<Msg>, l: Look, s: State) {
+    let st = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), pad: ui.Insets.xy(14.0, 10.0) })
+    v.row("assistant", ui.Box { align: .Center, gap: 12.0, min_h: 56.0, style: st }) { mut v =>
+        v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+            if s.running("open") { txt(mut v, l, "t", "Reading the source and looking for black bars…") }
+            else if s.tips.is_empty() { txt(mut v, l, "t", "Ready. Add the job to the list."); dim(mut v, l, "d", s.p.target) }
+            else {
+                let more = if s.tips.len() > 1 { "  (${s.tips.len() - 1} more)" } else { "" }
+                txt(mut v, l, "t", "${s.tips[0].title}$more")
+                dim(mut v, l, "d", s.tips[0].text.replace("\n", "  "))
+            }
+            if !s.note.is_empty() { let ns = v.style(ui.Style { color: .Some(l.t.accent), font: small() }); v.text("note", s.note.replace("\n", "  "), ns) }
+        }
+        let label = if s.tips.is_empty() { "Add Job" } else if s.tips[0].block { "Fix" } else { "Ignore" }
+        if s.p.source.is_empty() { main_btn(mut v, l, "open", "Open Source", s.running("open"), "open") } else { main_btn(mut v, l, "next", label, s.running("open"), "next") }
+    }
+}
+
+fn main_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let p = s.p
+    v.row("bar", ui.Box { gap: 8.0 }) { mut v =>
+        go(mut v, l, "open", "Open…", "open", 0)
+        go(mut v, l, "save", "Save", "save", 0)
+        go(mut v, l, "saveas", "Save As…", "save-as", 0)
+        menu(mut v, l, s, "template", "Templates", s.templates, 220.0)
+        field(mut v, l, s, "template-name", "Template name", "", .Fixed { pt: 150.0 })
+        go(mut v, l, "tpl", "Save as Template", "save-template", 0)
+    }
+    card(mut v, l, "source", "Source") { mut v =>
+        v.row("r", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            field(mut v, l, s, "source", "Source file; type a path and press Load", p.source, .Fill)
+            go(mut v, l, "load", "Load", "open-path", 0)
+            go(mut v, l, "browse", "Browse…", "open", 0)
+        }
+        if p.source.is_empty() {
+            for i in 0..s.set.recent.len() {
+                let k = s.set.recent.len() - 1 - i
+                v.row_ix(i, ui.Box {}) { mut v => btn(mut v, l, "r", rip.files.name(s.set.recent[k]), .Do { what: "recent", at: k }) }
+            }
+        } else {
+            let x = p.video()
+            dim(mut v, l, "a", "${rip.calc.clock(p.media.seconds)}   ${p.media.bytes / 1048576} MiB   ${x.width}x${x.height}   ${rip.enc.fixed(x.fps(), 3)} fps   ${x.frames} frames   ${x.codec} ${x.profile}   ${x.bits} bit   ${x.scan}${if x.transfer == "smpte2084" { "   HDR10" } else if x.transfer == "arib-std-b67" { "   HLG" } else { "" }}${if x.dv_profile > 0 { "   Dolby Vision ${x.dv_profile}" } else { "" }}")
+        }
+    }
+    card(mut v, l, "target", "Target") { mut v =>
+        v.row("r", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "target", "Target file", p.target, .Fill); go(mut v, l, "b", "Browse…", "browse", 0) }
+        v.row("s", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            dim(mut v, l, "sl", "Size (MiB)")
+            field(mut v, l, s, "size", "Size in MiB", "${p.size}", .Fixed { pt: 90.0 })
+            dim(mut v, l, "bl", "Video bitrate (kbit/s)")
+            field(mut v, l, s, "bitrate", "Bitrate", "${p.bitrate}", .Fixed { pt: 90.0 })
+            dim(mut v, l, "o", "${p.width}x${p.height}   ${rip.enc.fixed(p.out_fps(), 3)} fps   ${rip.calc.clock(p.out_seconds())}   audio ${rip.enc.round_even(rip.calc.audio_kbps(p))} kbit/s")
+        }
+        if rip.enc.quality_mode(rip.source.params(p), p.encoder) { dim(mut v, l, "q", "The encoder aims at a quality, so size and bitrate are not used.") }
+    }
+    v.row("two", ui.Box { gap: 12.0 }) { mut v =>
+        card(mut v, l, "enc", "Encoder") { mut v =>
+            menu(mut v, l, s, "encoder", rip.enc.title(p.encoder), encoder_names(s), 230.0)
+            let args = rip.source.params(p).item_args([])
+            dim(mut v, l, "a", if args.is_empty() { "Default options" } else { args })
+            v.row("b", ui.Box { gap: 8.0 }) { mut v => btn(mut v, l, "o", "Options", .Go(.Encoder)); btn(mut v, l, "c", "Container: ${p.muxer.name}", .Go(.Container)) }
+        }
+        card(mut v, l, "size", "Resize") { mut v =>
+            v.row("r", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                field(mut v, l, s, "width", "Width", "${p.width}", .Fixed { pt: 70.0 })
+                dim(mut v, l, "x", "x")
+                field(mut v, l, s, "height", "Height", "${p.height}", .Fixed { pt: 70.0 })
+                go(mut v, l, "f", "Fix Height", "fix-height", 0)
+                go(mut v, l, "n", "Off", "no-resize", 0)
+            }
+            menu(mut v, l, s, "resize", "Fit to", ["480p", "720p", "1080p", "1440p", "2160p"], 120.0)
+            dim(mut v, l, "e", "Shape error ${rip.enc.fixed(rip.calc.ar_error(p), 2)} %   DAR ${rip.enc.fixed(rip.calc.target_dar(p), 4)}   crop ${p.crop.left},${p.crop.top},${p.crop.right},${p.crop.bottom}")
+        }
+    }
+    card(mut v, l, "audio", "Audio") { mut v =>
+        for i in 0..p.tracks.len() { v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v => menu(mut v, l, s, "track-profile:$i", p.tracks[i].profile, names(rip.audio.PROFILES), 140.0); dim(mut v, l, "d", track_text(p.tracks[i])); btn(mut v, l, "e", "Edit", .Do { what: "track", at: i }) } }
+        if p.tracks.is_empty() { dim(mut v, l, "none", "No audio") }
+    }
+}
+
+fn encoder_names(s: State) -> Vec<str> { let o: Vec<str> = []; for (_, t, tool) in rip.enc.CATALOG { o.push(if s.set.tools.has(tool) { t.clone() } else { "$t (not installed)" }) }; o }
+fn track_text(t: rip.Track) -> str { "${t.lang}   ${t.codec}   ${t.channels} ch   ${if t.title.is_empty() { rip.files.name(t.file) } else { t.title.clone() }}" }
+
+fn picture_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let p = s.p
+    if p.source.is_empty() { dim(mut v, l, "none", "Open a source first."); return }
+    let x = p.video()
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xdc2626, 0.45)) })
+    v.stack("shot", ui.Box { w: .Fixed { pt: s.shot_w.to_f32() }, h: .Fixed { pt: std.num.max(s.shot_h, 2).to_f32() } }) { mut v =>
+        if !s.image.is_none() { v.image("img", ui.Size { w: s.shot_w.to_f32(), h: s.shot_h.to_f32() }, s.image) }
+        if !s.filtered && x.height > 0 && p.crop.any() {
+            let k = s.shot_w.to_f32() / x.width.to_f32()
+            v.col("mask", ui.Box { h: .Fill }) { mut v =>
+                v.rect("t", ui.Box { h: .Fixed { pt: p.crop.top.to_f32() * k }, style: shade })
+                v.row("m", ui.Box { h: .Fill }) { mut v => v.rect("l", ui.Box { w: .Fixed { pt: p.crop.left.to_f32() * k }, h: .Fill, style: shade }); v.space(); v.rect("r", ui.Box { w: .Fixed { pt: p.crop.right.to_f32() * k }, h: .Fill, style: shade }) }
+                v.rect("b", ui.Box { h: .Fixed { pt: p.crop.bottom.to_f32() * k }, style: shade })
+            }
+        }
+    }
+    v.row("nav", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        for (k, d) in [("-1000", -1000i64), ("-100", -100i64), ("-10", -10i64), ("-1", -1i64)] { btn(mut v, l, k, k, .Seek(d)) }
+        field(mut v, l, s, "frame", "Frame", "${s.frame}", .Fixed { pt: 90.0 })
+        for (k, d) in [("+1", 1i64), ("+10", 10i64), ("+100", 100i64), ("+1000", 1000i64)] { btn(mut v, l, k, k, .Seek(d)) }
+        dim(mut v, l, "of", "of ${x.frames}   ${rip.calc.clock(if x.fps() > 0.0 { s.frame.to_f64() / x.fps() } else { 0.0 })}")
+        check(mut v, l, "filtered", "After filters", s.filtered)
+    }
+    v.row("jump", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        dim(mut v, l, "tl", "Time")
+        field(mut v, l, s, "time", "1:02:03.5", "", .Fixed { pt: 100.0 })
+        if !p.media.chapters.is_empty() { let c: Vec<str> = []; for q in p.media.chapters { c.push("${rip.calc.clock(q.start)}  ${q.title}") }; menu(mut v, l, s, "chapter", "Chapter", c, 200.0) }
+        go(mut v, l, "png", "Save Picture…", "save-png", 0)
+    }
+    card(mut v, l, "crop", "Crop") { mut v =>
+        v.row("r", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            for (id, n, val) in [("crop-left", "Left", p.crop.left), ("crop-top", "Top", p.crop.top), ("crop-right", "Right", p.crop.right), ("crop-bottom", "Bottom", p.crop.bottom)] { dim(mut v, l, "$id-l", n); field(mut v, l, s, id, n, "$val", .Fixed { pt: 60.0 }) }
+            go(mut v, l, "auto", if s.running("crop") { "Looking…" } else { "Auto Crop" }, "auto-crop", 0)
+            btn(mut v, l, "smart", "Smart Crop", .Do { what: "smart-crop", at: 0 })
+            go(mut v, l, "none", "None", "no-crop", 0)
+        }
+    }
+    card(mut v, l, "cut", "Cut") { mut v =>
+        v.row("r", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            go(mut v, l, "a", "Start Here", "mark", 0)
+            go(mut v, l, "b", "Keep Up to Here", "cut", 0)
+            go(mut v, l, "sp", "Split Here", "split-range", 0)
+            if !p.ranges.is_empty() { go(mut v, l, "pv", "Previous Cut", "cut-prev", 0); go(mut v, l, "nx", "Next Cut", "cut-next", 0); go(mut v, l, "js", "One Job per Cut", "split-jobs", 0) }
+            dim(mut v, l, "m", if s.mark >= 0 { "Start: frame ${s.mark}" } else if p.ranges.is_empty() { "The whole video is kept." } else { "Only these parts are kept:" })
+        }
+        for i in 0..p.ranges.len() { v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v => txt(mut v, l, "t", "${p.ranges[i].start} to ${p.ranges[i].end}"); go(mut v, l, "x", "Remove", "uncut", i) } }
+    }
+}
+
+fn filters_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let p = s.p
+    let all: Vec<str> = []
+    for f in s.profiles { all.push("${f.category}  |  ${f.name}") }
+    v.row("bar", ui.Box { gap: 8.0 }) { mut v =>
+        menu(mut v, l, s, "engine", p.engine.name(), ["FFmpeg", "VapourSynth", "AviSynth+"], 140.0)
+        menu(mut v, l, s, "add-filter", "Add Filter", all, 340.0)
+    }
+    if !p.script_error.is_empty() { let e = v.style(ui.Style { color: .Some(l.t.accent), font: small() }); v.text("err", p.script_error, e) }
+    for i in 0..p.filters.len() {
+        let f = p.filters[i]
+        card(mut v, l, "f$i", "") { mut v =>
+            v.row("h", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                check(mut v, l, "filter:$i", "${f.category}  |  ${f.name}", f.active)
+                v.space()
+                if i > 0 { go(mut v, l, "up", "Up", "filter-up", i); go(mut v, l, "line", "Add Line", "filter-line", i); go(mut v, l, "save", "Keep", "filter-save", i); go(mut v, l, "del", "Remove", "filter-del", i) }
+            }
+            let lines = f.script.lines()
+            for k in 0..std.num.clamp(lines.len(), 1, 99) { field(mut v, l, s, "filter:${i * 100 + k}", "Code", if k < lines.len() { lines[k].clone() } else { "" }, .Fill) }
+        }
+    }
+    for i in 0..s.set.filters.len() { if s.set.filters[i].engine == p.engine { btn(mut v, l, "own$i", "Add own: ${s.set.filters[i].filter.name}", .Do { what: "filter-own", at: i }) } }
+    card(mut v, l, "script", "Script") { mut v => dim(mut v, l, "t", rip.source.script_text(p, s.set)) }
+}
+
+/// The parameter list of an encoder: groups at the left, the chosen group at the right.
+fn params(mut v: ui.View<Msg>, l: Look, s: State, e: rip.enc.Params, owner: Owner) {
+    let groups: Vec<str> = []
+    for d in e.defs { if !d.path.is_empty() && !groups.contains(d.path) { groups.push(d.path.clone()) } }
+    if groups.is_empty() { return }
+    let now = if groups.contains(s.group) { s.group.clone() } else { groups[0].clone() }
+    let find = std.text.ascii_lower_str(s.search.trim())
+    v.row("params", ui.Box { gap: 12.0 }) { mut v =>
+        v.col("groups", ui.Box { w: .Fixed { pt: 150.0 }, gap: 2.0 }) { mut v =>
+            field(mut v, l, s, "search", "Search", s.search, .Fill)
+            for i in 0..groups.len() {
+                let st = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), radius: 5.0, font: small(), color: .Some(l.t.text), bg: .Some(if groups[i] == now && find.is_empty() { ui.Color.over_srgb(l.t.bg, l.t.accent, 0.35) } else { l.t.bg }), hover_bg: .Some(ui.Color.over_srgb(l.t.bg, l.t.text, 0.08)) })
+                v.row_ix(i, ui.Box { style: st }) { mut v => v.on_click(.Group(groups[i].clone())); v.label(groups[i]) }
+            }
+        }
+        v.col("list", ui.Box { gap: 6.0 }) { mut v =>
+            for d in e.defs {
+                let hit = if find.is_empty() { d.path == now } else { std.text.ascii_lower_str("${d.text} ${std.text.join(d.all_switches(), " ")}").contains(find) }
+                if d.path.is_empty() || !hit || !e.visible(d.id) { continue }
+                param(mut v, l, s, e, d, owner)
+            }
+        }
+    }
+}
+
+fn param(mut v: ui.View<Msg>, l: Look, s: State, e: rip.enc.Params, d: rip.enc.Param, owner: Owner) {
+    let id = "${if owner == .Video { "param" } else { "aparam" }}:${d.id}"
+    let label = if d.text.is_empty() { d.help_switch.clone() } else { d.text.clone() }
+    match d.kind {
+        .Line => {}
+        .Bool => box(mut v, l, id, "$label   ${d.help_switch}", e.on(d.id), .Param { owner, id: d.id.clone(), value: if e.on(d.id) { 0.0 } else { 1.0 } })
+        .Opt => row(mut v, l, "r$id", label) { mut v => choice(mut v, l, s, id, e, d, owner); dim(mut v, l, "sw", d.help_switch) }
+        .Num => row(mut v, l, "r$id", label) { mut v =>
+            btn(mut v, l, "dn", "−", .Param { owner, id: d.id.clone(), value: tidy(e.num(d.id) - d.step, d.decimals) })
+            field(mut v, l, s, id, label, rip.enc.fmt(e.num(d.id)), .Fixed { pt: 90.0 })
+            btn(mut v, l, "up", "+", .Param { owner, id: d.id.clone(), value: tidy(e.num(d.id) + d.step, d.decimals) })
+            dim(mut v, l, "sw", d.help_switch)
+        }
+        .Str => row(mut v, l, "r$id", label) { mut v => field(mut v, l, s, id, label, e.str(d.id), .Fill) }
+    }
+}
+/// Steps such as 0.1 add up to 0.30000000000000004 without this.
+fn tidy(x: f64, decimals: u64) -> f64 { real(rip.enc.fixed(x, std.num.max(decimals, 2))) ?? x }
+
+fn choice(mut v: ui.View<Msg>, l: Look, s: State, id: str, e: rip.enc.Params, d: rip.enc.Param, owner: Owner) {
+    let open = s.menu == id
+    v.col("c", ui.Box { w: .Fixed { pt: 300.0 } }) { mut v =>
+        ui.kit.button(mut v, "b", "${e.option_text(d.id)}", ui.kit.ButtonStyle { size: .Sm, fill: true }, l.kit, .Menu(id.clone()))
+        if open {
+            let box = v.style(ui.Style { bg: .Some(l.t.surface), border_w: 1.0, border: .Some(l.t.border), radius: 6.0, clip_children: true, pad: ui.Insets.all(3.0) })
+            let line = v.style(ui.Style { pad: ui.Insets.xy(8.0, 4.0), radius: 4.0, color: .Some(l.t.text), font: small(), hover_bg: .Some(ui.Color.over_srgb(l.t.surface, l.t.text, 0.08)) })
+            v.scroll("list", ui.Box { h: .Fixed { pt: std.num.min(d.options.len().to_f32() * 25.0 + 8.0, 240.0) }, style: box }) { mut v =>
+                for i in 0..d.options.len() { v.row_ix(i, ui.Box { style: line }) { mut v => v.on_click(.Param { owner, id: d.id.clone(), value: i.to_f64() }); v.label(d.options[i]) } }
+            }
+        }
+    }
+}
+
+fn encoder_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let saved: Vec<str> = []
+    for x in s.set.encoders { saved.push(x.name.clone()) }
+    v.row("bar", ui.Box { gap: 8.0 }) { mut v =>
+        menu(mut v, l, s, "encoder", rip.enc.title(s.p.encoder), encoder_names(s), 230.0)
+        if !saved.is_empty() { menu(mut v, l, s, "saved-encoder", "Profiles", saved, 180.0) }
+        go(mut v, l, "keep", "Save Profile", "save-encoder", 0)
+        go(mut v, l, "reset", "Reset", "reset", 0)
+        go(mut v, l, "cc", if s.running("check") { "Checking…" } else { "Compressibility Check" }, "comp-check", 0)
+        go(mut v, l, "cmd", "Command Line", "command", 0)
+    }
+    v.row("imp", ui.Box { gap: 8.0, align: .Center }) { mut v => field(mut v, l, s, "import", "Paste switches to import, such as --preset slow --crf 20", "", .Fill); go(mut v, l, "i", "Import", "import", 0) }
+    if !s.command.is_empty() { card(mut v, l, "cmdc", "Command Line") { mut v => dim(mut v, l, "t", s.command) } }
+    params(mut v, l, s, rip.source.params(s.p), .Video)
+}
+
+fn audio_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let p = s.p
+    v.row("bar", ui.Box { gap: 8.0 }) { mut v =>
+        go(mut v, l, "add", "Add File…", "browse", 1)
+        let list = p.media.of(.Audio)
+        for i in 0..list.len() { btn(mut v, l, "s$i", "+ ${list[i].lang} ${list[i].codec} ${list[i].channels} ch", .Do { what: "track-add", at: i }) }
+    }
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        card(mut v, l, "t$i", "") { mut v =>
+            v.row("a", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                menu(mut v, l, s, "track-profile:$i", t.profile, names(rip.audio.PROFILES), 140.0)
+                txt(mut v, l, "d", "${i + 1}.  ${track_text(t)}")
+                v.space()
+                if rip.audio.is_encoded(t) { go(mut v, l, "o", if s.track == i { "Options" } else { "Options" }, "track", i) }
+                go(mut v, l, "up", "Up", "track-up", i)
+                go(mut v, l, "x", "Remove", "track-del", i)
+            }
+            v.row("b", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                dim(mut v, l, "l1", "Language"); field(mut v, l, s, "track-lang:$i", "Language", t.lang, .Fixed { pt: 60.0 })
+                dim(mut v, l, "l2", "Delay (ms)"); field(mut v, l, s, "track-delay:$i", "Delay", "${t.delay}", .Fixed { pt: 70.0 })
+                dim(mut v, l, "l3", "Gain (dB)"); field(mut v, l, s, "track-gain:$i", "Gain", rip.enc.fmt(t.gain), .Fixed { pt: 60.0 })
+                check(mut v, l, "track-default:$i", "Default", t.default); check(mut v, l, "track-forced:$i", "Forced", t.forced); check(mut v, l, "track-commentary:$i", "Commentary", t.commentary)
+            }
+            field(mut v, l, s, "track-title:$i", "Track name", t.title, .Fill)
+            if t.profile == "Command Line" { field(mut v, l, s, "track-command:$i", "Command; %input% and %output% stand for the files", t.command, .Fill) }
+            if s.track == i && rip.audio.is_encoded(t) {
+                let e = rip.audio.params_of(t)
+                dim(mut v, l, "est", "${rip.audio.encoder(e)}, about ${rip.enc.round_even(rip.audio.kbps(t))} kbit/s")
+                params(mut v, l, s, e, .Audio)
+            }
+        }
+    }
+}
+
+fn container_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let m = s.p.muxer
+    let list: Vec<str> = []
+    for n in rip.mux.NAMES { list.push(if s.set.tools.has(rip.mux.tool(n)) { n.clone() } else { "$n (not installed)" }) }
+    menu(mut v, l, s, "muxer", m.name, list, 260.0)
+    card(mut v, l, "subs", "Subtitles") { mut v =>
+        for i in 0..s.p.subtitles.len() {
+            let x = s.p.subtitles[i]
+            v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                check(mut v, l, "sub-on:$i", "${if x.stream >= 0 { "Track ${x.stream + 1}" } else { rip.files.name(x.file) }}${if x.is_picture() { " (pictures)" } else { "" }}", x.enabled)
+                field(mut v, l, s, "sub-lang:$i", "Language", x.lang, .Fixed { pt: 60.0 })
+                field(mut v, l, s, "sub-title:$i", "Name", x.title, .Fill)
+                check(mut v, l, "sub-default:$i", "Default", x.default); check(mut v, l, "sub-forced:$i", "Forced", x.forced); check(mut v, l, "sub-hearing:$i", "SDH", x.hearing_impaired)
+                go(mut v, l, "x", "Remove", "sub-del", i)
+            }
+        }
+        go(mut v, l, "add", "Add Subtitle…", "browse", 2)
+    }
+    card(mut v, l, "opts", "Options") { mut v =>
+        for (id, label, val) in [("mux-title", "Title", m.title.clone()), ("mux-video", "Video track name", m.video_title.clone()), ("mux-lang", "Video language", m.video_lang.clone()), ("mux-dar", "Display aspect ratio", m.dar.clone()), ("mux-chapters", "Chapter file", m.chapters.clone()), ("mux-timestamps", "Timestamps file", m.timestamps.clone()), ("mux-tags", "Tag file", m.tags_file.clone()), ("mux-switches", "More switches", m.switches.clone())] {
+            row(mut v, l, "r$id", label) { mut v => field(mut v, l, s, id, label, val, .Fill) }
+        }
+        row(mut v, l, "cover", "Cover") { mut v => field(mut v, l, s, "mux-cover", "Cover", m.cover, .Fill); go(mut v, l, "b", "Browse…", "browse", 3) }
+        if m.name == "Command Line" { field(mut v, l, s, "mux-command", "Command", m.command, .Fill); field(mut v, l, s, "mux-ext", "Extension", m.command_ext, .Fixed { pt: 80.0 }) }
+    }
+    card(mut v, l, "tags", "Tags and Attachments") { mut v =>
+        for i in 0..m.tags.len() { v.row_ix(i, ui.Box { gap: 8.0 }) { mut v => field(mut v, l, s, "tag-key:$i", "Name", m.tags[i].key, .Fixed { pt: 160.0 }); field(mut v, l, s, "tag-value:$i", "Value", m.tags[i].value, .Fill); go(mut v, l, "x", "Remove", "tag-del", i) } }
+        for i in 0..m.attachments.len() { v.row("at$i", ui.Box { gap: 8.0, align: .Center }) { mut v => txt(mut v, l, "t", rip.files.name(m.attachments[i])); go(mut v, l, "x", "Remove", "attachment-del", i) } }
+        v.row("b", ui.Box { gap: 8.0 }) { mut v => go(mut v, l, "t", "Add Tag", "tag-add", 0); go(mut v, l, "a", "Add Attachment…", "browse", 4) }
+    }
+}
+
+fn jobs_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let on = s.working()
+    v.row("bar", ui.Box { gap: 8.0 }) { mut v =>
+        main_btn(mut v, l, "start", "Start", on || s.jobs.is_empty(), "start")
+        if on { go(mut v, l, "p", if s.paused { "Resume" } else { "Pause" }, "pause", 0); go(mut v, l, "s", "Skip Job", "skip", 0); go(mut v, l, "f", "Stop After This Job", "finish", 0); go(mut v, l, "a", "Abort", "abort", 0) }
+        go(mut v, l, "l", "Logs", "logs", 0)
+    }
+    for i in 0..s.status.len() {
+        let x = s.status[i]
+        card(mut v, l, "st$i", x.title) { mut v =>
+            ui.kit.progress_bar(mut v, "bar", (x.percent / 100.0).to_f32(), 0.0, l.kit)
+            let spent = (x.now - x.started).to_f64() / 1000.0
+            dim(mut v, l, "p", "${rip.enc.fixed(x.percent, 1)} %   ${rip.calc.clock(spent)}${if x.percent > 1.0 { "   ${rip.calc.clock(spent / x.percent * (100.0 - x.percent))} left" } else { "" }}")
+            dim(mut v, l, "l", x.line)
+        }
+    }
+    for i in 0..s.jobs.len() {
+        let j = s.jobs[i]
+        card(mut v, l, "j$i", "") { mut v =>
+            v.row("r", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                txt(mut v, l, "n", "${j.name}   ${j.state}")
+                v.space()
+                if j.state != "Running" { go(mut v, l, "u", "Up", "job-up", i); go(mut v, l, "d", "Down", "job-down", i); go(mut v, l, "o", "Edit", "job-load", i); if !j.active { go(mut v, l, "a", "Retry", "job-retry", i) }; go(mut v, l, "x", "Remove", "job-del", i) }
+            }
+            if !j.error.is_empty() { dim(mut v, l, "e", j.error) }
+        }
+    }
+    if s.jobs.is_empty() { dim(mut v, l, "none", "The job list is empty.") }
+}
+
+fn settings_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let o = s.p.opts
+    card(mut v, l, "image", "Project: Picture") { mut v =>
+        for (id, t, on) in [("o-crop", "Crop black bars when opening a source", o.auto_crop), ("o-vui", "Copy colour and HDR metadata to the encoder", o.import_vui), ("o-hdr", "Extract Dolby Vision and HDR10+ metadata", o.extract_hdr), ("anamorphic", "Source is anamorphic (16:9 DVD)", s.p.anamorphic), ("o-itu", "Use ITU pixel shapes for DVDs", o.itu), ("o-modskip", "Allow sizes that break the output mod", o.output_mod_ignorable)] { check(mut v, l, id, t, on) }
+        for (id, t, val) in [("o-mod", "Output mod", "${o.output_mod}"), ("o-pixels", "Resize to this many pixels (0 = off)", "${o.auto_resize_pixels}"), ("o-ar", "Allowed shape error (%)", rip.enc.fmt(o.max_ar_error)), ("o-spar", "Source PAR", o.custom_source_par.clone()), ("o-sdar", "Source DAR", o.custom_source_dar.clone()), ("o-tpar", "Target PAR", o.custom_target_par.clone()), ("o-tdar", "Target DAR", o.custom_target_dar.clone())] { row(mut v, l, "r$id", t) { mut v => field(mut v, l, s, id, t, val, .Fixed { pt: 140.0 }) } }
+    }
+    card(mut v, l, "tracks", "Project: Tracks") { mut v =>
+        row(mut v, l, "prof", "Audio profile for new sources") { mut v => menu(mut v, l, s, "o-profile", o.audio_profile, names(rip.audio.PROFILES), 160.0) }
+        for (id, t, val) in [("o-minpl", "Hide Blu-ray playlists shorter than (s)", "${o.min_playlist}"), ("o-tracks", "Audio tracks to take", "${o.audio_tracks}"), ("o-audio", "Preferred audio languages", o.preferred_audio.clone()), ("o-subs", "Preferred subtitle languages", o.preferred_subtitles.clone())] { row(mut v, l, "r$id", t) { mut v => field(mut v, l, s, id, t, val, .Fixed { pt: 200.0 }) } }
+        check(mut v, l, "o-chapters", "Take chapters over", o.take_chapters)
+    }
+    card(mut v, l, "files", "Project: Files") { mut v =>
+        row(mut v, l, "fold", "Target folder") { mut v => field(mut v, l, s, "o-folder", "Beside the source", o.default_target_folder, .Fill); go(mut v, l, "b", "Browse…", "browse", 5) }
+        row(mut v, l, "name", "Target name (macros allowed)") { mut v => field(mut v, l, s, "o-name", "%source_name%", o.default_target_name, .Fill) }
+        for (id, t, on) in [("o-delete", "Delete temp files after a good job", o.delete_temp), ("o-mismatch", "Fail when frames are missing", o.abort_on_frame_mismatch), ("o-thumbs", "Make a sheet of thumbnails", o.thumbnails), ("o-skipv", "Reuse an encoded video that already exists", o.skip_video), ("o-skipa", "Reuse encoded audio that already exists", o.skip_audio)] { check(mut v, l, id, t, on) }
+    }
+    card(mut v, l, "help", "Project: Assistant") { mut v =>
+        for (id, t, on) in [("o-rcrop", "Remind me to crop", o.remind_crop), ("o-rcut", "Remind me to cut", o.remind_cut), ("o-rfilter", "Remind me to check the filters", o.remind_filters), ("o-rcomp", "Remind me of the compressibility check", o.remind_comp_check), ("o-war", "Warn about a wrong picture shape", o.warn_ar_error), ("o-wnoaudio", "Warn when there is no audio", o.warn_no_audio), ("o-wsame", "Warn about identical audio", o.warn_identical_audio)] { check(mut v, l, id, t, on) }
+        row(mut v, l, "ccp", "Compressibility check covers (%)") { mut v => field(mut v, l, s, "o-ccp", "Percent", rip.enc.fmt(o.comp_check_percent), .Fixed { pt: 80.0 }) }
+        row(mut v, l, "cca", "Afterwards change the") { mut v => menu(mut v, l, s, "o-cca", match o.comp_check_action { .AdjustFileSize => "File size", .AdjustImageSize => "Picture size", .Nothing => "Nothing" }, ["File size", "Picture size", "Nothing"], 140.0) }
+    }
+    card(mut v, l, "app", "Application") { mut v =>
+        check(mut v, l, "dark", "Dark theme", s.set.dark)
+        check(mut v, l, "s-notify", "Notify me when the jobs are done", s.set.notify)
+        let ends: Vec<str> = []
+        for (n, _) in rip.extras.FINISH { ends.push(n.clone()) }
+        row(mut v, l, "fin", "When all jobs are done") { mut v => menu(mut v, l, s, "s-finish", s.set.finish_action, ends, 160.0) }
+        row(mut v, l, "upd", "Update source (owner/name)") { mut v => field(mut v, l, s, "s-update", "Not set", s.set.update_repo, .Fixed { pt: 240.0 }) }
+        for (id, t, val) in [("s-parallel", "Tracks and chunks at once", "${s.set.parallel}"), ("s-nice", "Niceness (0 to 19)", "${s.set.nice}"), ("s-apps", "Extra folder with tools", s.set.apps_dir.clone())] { row(mut v, l, "r$id", t) { mut v => field(mut v, l, s, id, t, val, .Fixed { pt: 240.0 }) } }
+        row(mut v, l, "temp", "Temp folder") { mut v => field(mut v, l, s, "s-temp", "Beside the source", s.set.temp_root, .Fill); go(mut v, l, "b", "Browse…", "browse", 6) }
+    }
+}
+
+/// Programs that prepare a source before it is opened, and animation settings.
+fn more_settings(mut v: ui.View<Msg>, l: Look, s: State) {
+    card(mut v, l, "dm", "Demuxers") { mut v =>
+        for i in 0..s.set.demuxers.len() {
+            let d = s.set.demuxers[i]
+            check(mut v, l, "dm-on:$i", "${d.name}${if s.set.tools.has(d.tool) { "" } else { " (not installed)" }}", d.active)
+            v.row_ix(i, ui.Box { gap: 6.0 }) { mut v => field(mut v, l, s, "dm-in:$i", "File types", d.inputs, .Fixed { pt: 150.0 }); field(mut v, l, s, "dm-args:$i", "Arguments", d.arguments, .Fill); field(mut v, l, s, "dm-out:$i", "Result", d.output, .Fixed { pt: 160.0 }) }
+        }
+    }
+    let a = s.set.animation
+    card(mut v, l, "an", "Animations") { mut v => for (id, t, val) in [("an-start", "Start (s)", rip.enc.fmt(a.start)), ("an-length", "Length (s)", rip.enc.fmt(a.length)), ("an-fps", "Frames per second", "${a.fps}"), ("an-width", "Width", "${a.width}")] { row(mut v, l, "r$id", t) { mut v => field(mut v, l, s, id, t, val, .Fixed { pt: 100.0 }) } } }
+}
+
+fn tools_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    go(mut v, l, "scan", "Search Again", "scan", 0)
+    for i in 0..rip.tools.CATALOG.len() {
+        let (name, _, about) = rip.tools.CATALOG[i]
+        v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("n", ui.Box { w: .Fixed { pt: 170.0 } }) { mut v => txt(mut v, l, "t", "${if s.set.tools.has(name) { "+ " } else { "   " }}$name") }
+            field(mut v, l, s, "tool:$i", "Not installed", if s.set.tools.has(name) { s.set.tools.path(name) } else { "" }, .Fixed { pt: 260.0 })
+            dim(mut v, l, "a", about)
+        }
+    }
+}
+
+fn events_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    dim(mut v, l, "h", "Run your own commands when something happens. Macros are filled in.")
+    for i in 0..s.set.events.len() {
+        let e = s.set.events[i]
+        card(mut v, l, "e$i", "") { mut v =>
+            v.row("a", ui.Box { gap: 8.0, align: .Center }) { mut v => check(mut v, l, "ev-on:$i", "On", e.active); field(mut v, l, s, "ev-name:$i", "Name", e.name, .Fixed { pt: 180.0 }); menu(mut v, l, s, "ev-when:$i", e.when, names(rip.store.WHEN), 200.0); go(mut v, l, "x", "Remove", "ev-del", i) }
+            field(mut v, l, s, "ev-command:$i", "Command", e.command, .Fill)
+            v.row("c", ui.Box { gap: 8.0, align: .Center }) { mut v => dim(mut v, l, "if", "Only if"); field(mut v, l, s, "ev-macro:$i", "any macro", e.macro, .Fixed { pt: 160.0 }); menu(mut v, l, s, "ev-op:$i", e.op, names(rip.store.OPS), 150.0); field(mut v, l, s, "ev-value:$i", "Value", e.value, .Fixed { pt: 160.0 }) }
+        }
+    }
+    go(mut v, l, "add", "Add Event", "ev-add", 0)
+}
+
+fn macros_page(mut v: ui.View<Msg>, l: Look, s: State) {
+    let env = rip.source.macro_env(s.p, s.set)
+    for i in 0..rip.macros.HELP.len() {
+        let (n, h) = rip.macros.HELP[i]
+        v.row_ix(i, ui.Box { gap: 8.0 }) { mut v =>
+            v.col("n", ui.Box { w: .Fixed { pt: 200.0 } }) { mut v => txt(mut v, l, "t", "%$n%") }
+            v.col("h", ui.Box { w: .Fixed { pt: 260.0 } }) { mut v => dim(mut v, l, "t", h) }
+            dim(mut v, l, "v", rip.macros.value(env, n) ?? "")
+        }
+    }
+}
